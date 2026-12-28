@@ -1,0 +1,365 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Codex runs `agstat report codex` as a hook. One Codex process can hold
+// several sessions, and a session can have subagents that ask on their own,
+// so a record keeps the state of each of them.
+
+const codexExe = "codex.exe"
+
+// codexEvent is the part of a hook's input that we use. Prompts, commands
+// and output are in there too, and are deliberately not read.
+type codexEvent struct {
+	Event     string `json:"hook_event_name"`
+	SessionID string `json:"session_id"` // subagents send their parent's
+	AgentID   string `json:"agent_id"`   // empty for the main agent
+	Cwd       string `json:"cwd"`
+	File      string `json:"transcript_path"`
+	Source    string `json:"source"`    // SessionStart
+	ToolName  string `json:"tool_name"` // PreToolUse
+	Kind      string `json:"kind"`      // model requests
+	Status    string `json:"status"`    // PostModelRequest
+}
+
+// part is what the main agent (key "") or one subagent is doing.
+type part struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	At     int64  `json:"at"` // when its last event happened, in ns
+	File   string `json:"file,omitempty"`
+}
+
+var codexSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// codexState says what an event means for the agent that sent it. An empty
+// state means that the event changes nothing.
+func codexState(ev codexEvent) (state, reason string) {
+	switch ev.Event {
+	case "UserPromptSubmit":
+		return "working", ""
+	case "PreModelRequest":
+		if ev.Kind == "" || ev.Kind == "sampling" {
+			return "working", "" // not /compact, which has no Stop
+		}
+	case "PermissionRequest":
+		return "waiting", "permission prompt"
+	case "PreToolUse":
+		if ev.ToolName == "request_user_input" {
+			return "waiting", "question"
+		}
+	case "PostModelRequest":
+		if ev.Status == "failed" || ev.Status == "cancelled" {
+			return "idle", "" // a failed turn has no Stop; a retry sets it back
+		}
+	case "Stop", "Interrupt", "SubagentStop":
+		return "idle", ""
+	}
+	return "", ""
+}
+
+// apply updates the record for one event. Hooks run in the background and can
+// finish out of order, so an event older than the last one is ignored.
+func (r *record) apply(ev codexEvent, at int64) {
+	if r.Parts == nil {
+		r.Parts = map[string]part{}
+	}
+	state, reason := codexState(ev)
+	if ev.Event == "SessionStart" && ev.Source != "compact" {
+		if _, seen := r.Parts[""]; !seen {
+			state = "idle"
+		}
+	}
+	old, seen := r.Parts[ev.AgentID]
+	if state != "" && (!seen || at >= old.At) {
+		r.Parts[ev.AgentID] = part{State: state, Reason: reason, At: at, File: ev.File}
+	}
+	if ev.AgentID == "" && ev.Event == "UserPromptSubmit" && at > r.Prompted {
+		r.Prompted = at
+		// Subagents that are still busy will say so again.
+		for id, p := range r.Parts {
+			if id != "" && p.At < at {
+				delete(r.Parts, id)
+			}
+		}
+	}
+	r.State, r.Reason = overall(r.Parts)
+}
+
+// overall combines the main agent and its subagents: waiting beats working,
+// and working beats idle.
+func overall(parts map[string]part) (state, reason string) {
+	state = "idle"
+	ids := make([]string, 0, len(parts))
+	for id := range parts {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids) // the main agent first
+	for _, id := range ids {
+		switch p := parts[id]; {
+		case p.State == "waiting":
+			return "waiting", p.Reason
+		case p.State == "working":
+			state = "working"
+		}
+	}
+	return state, ""
+}
+
+// reportCodex handles one hook call.
+func reportCodex(in io.Reader, now time.Time) error {
+	table, err := processes()
+	if err != nil {
+		return err
+	}
+	pid, child := ancestor(table, uint32(os.Getpid()), codexExe)
+	if pid == 0 {
+		return errors.New("this hook was not started by codex.exe")
+	}
+	at, ok := processStart(child)
+	if !ok {
+		at = now.UnixNano()
+	}
+	return saveCodex(in, pid, at, isCodexServer(pid), now)
+}
+
+func saveCodex(in io.Reader, pid uint32, at int64, shared bool, now time.Time) error {
+	var ev codexEvent
+	// Tool input is included, so this can be much larger than our own reports.
+	if err := json.NewDecoder(io.LimitReader(in, 64<<20)).Decode(&ev); err != nil {
+		return fmt.Errorf("hook input is not valid JSON: %w", err)
+	}
+	if !codexSessionID.MatchString(ev.SessionID) || (ev.AgentID != "" && !codexSessionID.MatchString(ev.AgentID)) {
+		return errors.New("hook input has a bad session or agent ID")
+	}
+	if !filepath.IsAbs(ev.File) || strings.HasPrefix(ev.File, `\\`) {
+		ev.File = ""
+	}
+	dir, err := sessionsDir()
+	if err != nil {
+		return err
+	}
+	defer noteReport("codex")
+	path := filepath.Join(dir, fmt.Sprintf("codex-%d-%s.json", pid, ev.SessionID))
+	unlock := lockReports()
+	defer unlock()
+	if ev.Event == "SessionEnd" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	started, alive := processStart(pid)
+	if !alive {
+		return fmt.Errorf("process %d is not running", pid)
+	}
+	r, err := readRecord(path)
+	if err != nil || r.Started != started {
+		r = record{}
+	}
+	before, reason := r.State, r.Reason
+	r.Screen = nil
+	r.apply(ev, at)
+	if before != r.State || reason != r.Reason {
+		r.Changed = now.UnixMilli()
+	}
+	r.Agent, r.SessionID, r.PID, r.Started, r.Shared = "codex", ev.SessionID, pid, started, shared
+	if ev.AgentID == "" {
+		r.Cwd = limit(ev.Cwd, 1024)
+	}
+	if title := codexTitle(ev.SessionID); title != "" {
+		r.Name = limit(title, 200)
+	}
+	r.Pane = nil
+	if !shared {
+		r.Pane = ownPane() // a shared server has the variables of another pane
+	}
+	return saveRecord(path, r)
+}
+
+func codexDir() (string, error) {
+	if d := os.Getenv("CODEX_HOME"); d != "" {
+		return d, nil
+	}
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, ".codex"), err
+}
+
+// codexTitle looks up a session's title. Codex adds a line for every change.
+func codexTitle(id string) string {
+	dir, err := codexDir()
+	if err != nil {
+		return ""
+	}
+	title := ""
+	for _, line := range tailLines(filepath.Join(dir, "session_index.jsonl")) {
+		var e struct {
+			ID   string `json:"id"`
+			Name string `json:"thread_name"`
+		}
+		if bytes.Contains(line, []byte(id)) && json.Unmarshal(line, &e) == nil && e.ID == id {
+			title = e.Name
+		}
+	}
+	return title
+}
+
+// turnAborted reports whether Codex noted, after the given time, that a turn
+// was broken off. Refusing a subagent's command runs no hook, so this is the
+// only sign of it. Codex does not promise to keep this format; if it changes,
+// such a row stays on "waiting" until the next prompt. The file's own time is
+// no help: Windows does not update it while Codex has the file open.
+func turnAborted(file string, after int64) (at time.Time, aborted bool) {
+	for _, line := range tailLines(file) {
+		if !bytes.Contains(line, []byte(`"turn_aborted"`)) {
+			continue
+		}
+		var e struct {
+			Time    time.Time `json:"timestamp"`
+			Payload struct {
+				Type string `json:"type"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &e) == nil && e.Payload.Type == "turn_aborted" && e.Time.UnixNano() > after {
+			return e.Time, true
+		}
+	}
+	return at, false
+}
+
+// tailLines returns the complete lines in the last part of a file.
+func tailLines(path string) [][]byte {
+	const most = 128 << 10
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	from := max(0, st.Size()-most)
+	b, err := io.ReadAll(io.NewSectionReader(f, from, st.Size()-from))
+	if err != nil {
+		return nil
+	}
+	lines := bytes.Split(b, []byte("\n"))
+	if from > 0 {
+		lines = lines[1:]
+	}
+	return lines
+}
+
+// checkWaiting corrects a record whose question has already gone away.
+func (r *record) checkWaiting() {
+	for id, p := range r.Parts {
+		if p.State != "waiting" || p.File == "" {
+			continue
+		}
+		if at, aborted := turnAborted(p.File, p.At); aborted {
+			p.State, p.Reason = "idle", ""
+			r.Parts[id] = p
+			if r.State, r.Reason = overall(r.Parts); r.State != "waiting" {
+				r.Changed = at.UnixMilli()
+			}
+		}
+	}
+}
+
+// currentSessions leaves out sessions that a Codex window has moved on from,
+// for example with /new. They stay in the process, but not on screen. One that
+// is working or needs you is always kept.
+func currentSessions(sessions []*Session) []*Session {
+	newest := map[uint32]*Session{}
+	for _, s := range sessions {
+		if s.Agent == "codex" && !s.shared && (newest[s.PID] == nil || s.prompted > newest[s.PID].prompted) {
+			newest[s.PID] = s
+		}
+	}
+	var out []*Session
+	for _, s := range sessions {
+		if n := newest[s.PID]; s.Agent == "codex" && !s.shared && s.Status == Idle && n != s {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// codexWindow is a Codex process that draws a window in a pane.
+type codexWindow struct {
+	pane    *Pane
+	started int64
+}
+
+func codexWindows(byHost map[uint32]*Pane, table map[uint32]process) []codexWindow {
+	var out []codexWindow
+	for pid, proc := range table {
+		if !strings.EqualFold(proc.name, codexExe) {
+			continue
+		}
+		p := byHost[consoleHost(pid)]
+		if p == nil {
+			continue
+		}
+		if started, ok := processStart(pid); ok && !isCodexServer(pid) {
+			out = append(out, codexWindow{p, started})
+		}
+	}
+	return out
+}
+
+// placeShared finds the panes of sessions that run in a shared server. The
+// server does not say which window shows which session, so this goes by folder,
+// and only when a single window can be meant: better no pane than the wrong one.
+func placeShared(sessions []*Session, windows []codexWindow) {
+	taken := map[*Pane]bool{}
+	for _, s := range sessions {
+		if s.Pane != nil {
+			taken[s.Pane] = true
+		}
+	}
+	for _, s := range sessions {
+		if !s.shared {
+			continue
+		}
+		var found *codexWindow
+		count := 0
+		for i, w := range windows {
+			if !taken[w.pane] && sameFolder(w.pane.Path, s.Cwd) {
+				found = &windows[i]
+				count++
+			}
+		}
+		if count != 1 || s.prompted < found.started {
+			continue // the window was opened after this session was last used
+		}
+		newest := true
+		for _, o := range sessions {
+			if o.shared && o != s && sameFolder(o.Cwd, s.Cwd) && o.prompted > s.prompted {
+				newest = false
+			}
+		}
+		if newest {
+			s.Pane = found.pane
+		}
+	}
+}
+
+func sameFolder(a, b string) bool {
+	return a != "" && strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}

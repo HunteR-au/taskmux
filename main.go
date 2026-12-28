@@ -1,0 +1,407 @@
+// Command agstat shows which coding agents need you and where they are in
+// psmux.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/term"
+)
+
+const usage = `agstat - see which coding agents need you
+
+  agstat [options]            print the list once
+  agstat ui [options]         open the interactive list
+  agstat dock [left|right|top|bottom] [options]
+                              list on one edge, chosen agent in the rest
+  agstat pick [options]       choose one agent, then close; for a psmux popup
+  agstat go <name|id>         switch psmux to a session
+  agstat go --next            switch to the session that has waited longest
+
+  agstat hide <name|id>       hide one session
+  agstat hide --name <glob>   hide sessions by name, now and in future
+  agstat hide --cwd <folder>  hide sessions in a folder
+  agstat hide --agent <name>  hide an agent
+  agstat rules                list hide rules
+  agstat unhide <number>      remove a hide rule
+
+  agstat setup                show which agents are connected
+  agstat setup <agent>        connect one; undo with --remove
+  agstat setup psmux          add psmux keys for pick and go --next
+  agstat doctor               check what is installed, connected and reporting
+
+Options:
+  --all                include hidden sessions
+  --psmux              only sessions in a psmux pane
+  --agent a,b          only these agents
+  --older-than 2h      hide sessions idle longer than this (0 = never)
+  --json               print JSON (list only)
+`
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		if !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(os.Stderr, "agstat:", err)
+			os.Exit(1)
+		}
+		fmt.Print(usage)
+	}
+}
+
+func run(args []string) error {
+	cmd := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		cmd, args = args[0], args[1:]
+	}
+	switch cmd {
+	case "", "ui":
+		return runList(cmd == "ui", args)
+	case "pick":
+		return runPick(args)
+	case "dock":
+		return runDock(args)
+	case "dock-list": // the two panes of the dock
+		return runDockList(args)
+	case "dock-view":
+		return runDockView(args)
+	case "go":
+		return runGo(args)
+	case "hide":
+		return runHide(args)
+	case "unhide":
+		return runUnhide(args)
+	case "report":
+		return runReport(args, os.Stdin)
+	case "setup":
+		return runSetup(args)
+	case "doctor":
+		return runDoctor(args)
+	case "rules":
+		return runRules(args)
+	case "help":
+		return flag.ErrHelp
+	}
+	return fmt.Errorf("unknown command %q; try agstat help", cmd)
+}
+
+func runPick(args []string) error {
+	cfg, f, older, err := parseListArgs(args)
+	if err != nil {
+		return err
+	}
+	return (&model{cfg: cfg, filter: f, older: older, pick: true}).run()
+}
+
+func newFlags() *flag.FlagSet {
+	fs := flag.NewFlagSet("agstat", flag.ContinueOnError)
+	fs.SetOutput(new(strings.Builder)) // main prints errors and usage
+	return fs
+}
+
+// parseListArgs reads the options that ui, dock and pick share.
+func parseListArgs(args []string) (cfg *Config, f Filter, older string, err error) {
+	cfg, f, older, asJSON, err := parseListOptions(args)
+	if err == nil && asJSON {
+		err = errors.New("--json works only with the printed list")
+	}
+	return cfg, f, older, err
+}
+
+func parseListOptions(args []string) (cfg *Config, f Filter, olderThan string, asJSON bool, err error) {
+	fs := newFlags()
+	fs.BoolVar(&f.All, "all", false, "")
+	fs.BoolVar(&f.Psmux, "psmux", false, "")
+	agents := fs.String("agent", "", "")
+	older := fs.String("older-than", "", "")
+	fs.BoolVar(&asJSON, "json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return nil, f, "", false, err
+	}
+	if fs.NArg() > 0 {
+		return nil, f, "", false, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	for _, a := range strings.Split(*agents, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			f.Agents = append(f.Agents, a)
+		}
+	}
+	if *older != "" {
+		if _, err := parseAge(*older); err != nil {
+			return nil, f, "", false, err
+		}
+	}
+	cfg, err = loadWithCutoff(*older)
+	return cfg, f, *older, asJSON, err
+}
+
+func runList(ui bool, args []string) error {
+	if ui {
+		cfg, f, older, err := parseListArgs(args)
+		if err != nil {
+			return err
+		}
+		return (&model{cfg: cfg, filter: f, older: older}).run()
+	}
+	cfg, f, _, asJSON, err := parseListOptions(args)
+	if err != nil {
+		return err
+	}
+
+	snap := collect(context.Background())
+	for _, w := range snap.Warnings {
+		fmt.Fprintln(os.Stderr, "agstat: warning:", w)
+	}
+	if snap.failed() {
+		return errors.New("could not read any agent, so the list would be misleading")
+	}
+	now := time.Now()
+	l := buildListing(snap.Sessions, cfg, f, now)
+	if asJSON {
+		return printJSON(l)
+	}
+	width := pipeWidth
+	if w, _, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 1 {
+		width = w - 1 // a full last column makes some terminals break the line
+	}
+	_, err = lipgloss.Println(renderList(l, width, f.All, now))
+	return err
+}
+
+// loadWithCutoff loads the config for showing a list, with --older-than taking
+// precedence.
+func loadWithCutoff(older string) (*Config, error) {
+	cfg, err := loadConfig()
+	if err == nil && older != "" {
+		err = cfg.setCutoff(older)
+	}
+	if err == nil {
+		useColors(cfg.Colors)
+	}
+	return cfg, err
+}
+
+func printJSON(l Listing) error {
+	type row struct {
+		Agent     string `json:"agent"`
+		SessionID string `json:"session_id"`
+		Name      string `json:"name"`
+		Status    string `json:"status"`
+		Reason    string `json:"reason,omitempty"`
+		Seen      bool   `json:"seen_on_screen,omitempty"`
+		Since     string `json:"since,omitempty"`
+		Cwd       string `json:"cwd"`
+		PID       uint32 `json:"pid,omitempty"`
+		Pane      string `json:"pane,omitempty"`
+		Server    string `json:"psmux_server,omitempty"`
+		Host      string `json:"host,omitempty"`
+		HiddenBy  string `json:"hidden_by,omitempty"`
+	}
+	rows := []row{}
+	for _, s := range l.Rows() {
+		r := row{Agent: s.Agent, SessionID: s.ID, Name: s.Name, Status: strings.ReplaceAll(s.Status.String(), " ", "_"), Reason: s.Reason, Seen: s.seen, Cwd: s.Cwd, PID: s.PID, Host: s.Host, HiddenBy: s.Hidden}
+		if !s.Since.IsZero() {
+			r.Since = s.Since.UTC().Format(time.RFC3339)
+		}
+		if s.Pane != nil {
+			r.Pane, r.Server = s.Pane.Target(), s.Pane.Server
+		}
+		rows = append(rows, r)
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(rows)
+}
+
+// findSession accepts a full name or the start of an ID.
+func findSession(sessions []*Session, target string) (*Session, error) {
+	var found []*Session
+	for _, s := range sessions {
+		if strings.EqualFold(s.Name, target) || s.ID == target || s.Key() == target ||
+			(len(target) >= 4 && strings.HasPrefix(s.ID, target)) {
+			found = append(found, s)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, fmt.Errorf("no session named %q", target)
+	case 1:
+		return found[0], nil
+	}
+	var ids []string
+	for _, s := range found {
+		ids = append(ids, s.ID)
+	}
+	return nil, fmt.Errorf("%q matches %d sessions; use an ID: %s", target, len(found), strings.Join(ids, ", "))
+}
+
+// liveSessions is for commands that need a session to act on.
+func liveSessions(ctx context.Context) (Snapshot, error) {
+	snap := collect(ctx)
+	if snap.failed() {
+		return snap, errors.New(strings.Join(snap.Warnings, "; "))
+	}
+	return snap, nil
+}
+
+func runGo(args []string) error {
+	fs := newFlags()
+	next := fs.Bool("next", false, "")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *next == (fs.NArg() == 1) || fs.NArg() > 1 {
+		return errors.New("use: agstat go <name|id>, or agstat go --next")
+	}
+	ctx := context.Background()
+	snap, err := liveSessions(ctx)
+	if err != nil {
+		return err
+	}
+	var s *Session
+	if *next {
+		cfg, err := loadConfig()
+		if err != nil {
+			return err
+		}
+		if s = nextWaiting(buildListing(snap.Sessions, cfg, Filter{Psmux: true}, time.Now())); s == nil {
+			return errors.New("no agent in psmux needs you")
+		}
+	} else if s, err = findSession(snap.Sessions, fs.Arg(0)); err != nil {
+		return err
+	}
+	// Typed in a psmux pane, "go" means this window. From elsewhere it means
+	// the window used last.
+	_, err = goTo(ctx, s, snap.Clients, thisWindow(snap.Clients), false)
+	if errors.Is(err, errNoClient) {
+		return fmt.Errorf("%w; attach with: psmux %s", err, strings.Join(psmuxArgs(s.Pane.Server, []string{"attach", "-t", s.Pane.Session}), " "))
+	}
+	return err
+}
+
+// nextWaiting is the session that has needed you longest.
+func nextWaiting(l Listing) *Session {
+	for _, g := range l.Groups {
+		if g.Status == NeedsYou {
+			return g.Rows[0]
+		}
+	}
+	return nil
+}
+
+var errNoClient = errors.New("no psmux window is open to switch")
+
+func notInPane(s *Session) error {
+	where := "is not in a psmux pane"
+	if s.Host != "" {
+		where = "is a " + s.Host + " session, not in a psmux pane"
+	}
+	return fmt.Errorf("%s %s", s.Label(), where)
+}
+
+// goTo switches a psmux window to the session's pane.
+func goTo(ctx context.Context, s *Session, clients []Client, chosen string, skipOwn bool) (Client, error) {
+	if s.Pane == nil {
+		return Client{}, notInPane(s)
+	}
+	p, err := currentPane(ctx, s.Pane)
+	if err != nil {
+		return Client{}, err
+	}
+	server, session, in := ownClient()
+	c, ok := chooseClient(clients, p.Server, chosen, server, session, in && skipOwn)
+	if !ok {
+		return Client{}, errNoClient
+	}
+	return c, switchClient(ctx, c, p)
+}
+
+func runHide(args []string) error {
+	var r Rule
+	fs := newFlags()
+	fs.StringVar(&r.Name, "name", "", "")
+	fs.StringVar(&r.Cwd, "cwd", "", "")
+	fs.StringVar(&r.Agent, "agent", "", "")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 1 || (fs.NArg() == 1) == (r != Rule{}) {
+		return errors.New("use: agstat hide <name|id>, or one of --name, --cwd, --agent")
+	}
+	if fs.NArg() == 1 {
+		snap, err := liveSessions(context.Background())
+		if err != nil {
+			return err
+		}
+		s, err := findSession(snap.Sessions, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		r = Rule{Session: s.Key(), Label: s.Name}
+	}
+	if !r.valid() {
+		return errors.New("use only one of --name, --cwd, --agent")
+	}
+	if r.Cwd != "" {
+		abs, err := filepath.Abs(r.Cwd)
+		if err != nil {
+			return err
+		}
+		r.Cwd = abs
+	}
+	if _, err := updateConfig(func(c *Config) { c.addRule(r) }); err != nil {
+		return err
+	}
+	fmt.Println("Hiding", r)
+	return nil
+}
+
+func runUnhide(args []string) error {
+	if len(args) != 1 {
+		return errors.New("use: agstat unhide <number>; see agstat rules")
+	}
+	n, err := strconv.Atoi(args[0])
+	cfg, cerr := loadConfig()
+	if cerr != nil {
+		return cerr
+	}
+	if err != nil || n < 1 || n > len(cfg.Rules) {
+		return fmt.Errorf("no rule %s; see agstat rules", args[0])
+	}
+	gone := cfg.Rules[n-1]
+	if _, err := updateConfig(func(c *Config) { c.removeRules(func(r Rule) bool { return r == gone }) }); err != nil {
+		return err
+	}
+	fmt.Println("No longer hiding", gone)
+	return nil
+}
+
+func runRules(args []string) error {
+	if len(args) > 0 {
+		return errors.New("rules takes no arguments")
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	for i, r := range cfg.Rules {
+		fmt.Printf("%2d  %s\n", i+1, r)
+	}
+	if len(cfg.Rules) == 0 {
+		fmt.Println("No hide rules.")
+	}
+	if cfg.cutoff > 0 {
+		fmt.Printf("Sessions idle over %s are also hidden (idle_cutoff).\n", cfg.IdleCutoff)
+	}
+	return nil
+}

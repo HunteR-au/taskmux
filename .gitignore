@@ -1,0 +1,5 @@
+# Built with: go build -o agstat.exe .
+*.exe
+*.exe~
+*.exe.old*
+*.stackdump
