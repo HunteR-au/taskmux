@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ type Session struct {
 	Status Status
 	Reason string // why it needs you, or why the status is unknown
 	Name   string
+	Model  string // empty when the agent does not say
 	Cwd    string
 	Since  time.Time // last status change; zero when unknown
 	Host   string    // where it runs when it is not in psmux, e.g. "desktop"
@@ -66,6 +68,19 @@ func (s *Session) Label() string {
 		return s.ID[:8]
 	}
 	return s.ID
+}
+
+var modelDate = regexp.MustCompile(`-20\d{6}$`)
+
+// ModelName is the model to show, without the parts that only take up room:
+// the provider, "claude-" and the release date.
+func (s *Session) ModelName() string {
+	m := s.Model[strings.LastIndex(s.Model, "/")+1:]
+	m = modelDate.ReplaceAllString(strings.TrimPrefix(m, "claude-"), "")
+	if m == "" {
+		return "-"
+	}
+	return m
 }
 
 // Folder is the last part of the working directory.
@@ -110,7 +125,7 @@ type Filter struct {
 	All    bool     // include hidden sessions
 	Psmux  bool     // only sessions in a psmux pane
 	Agents []string // only these agents
-	Text   string   // matches name, folder, agent or pane
+	Text   string   // matches name, model, folder, agent or pane
 }
 
 func (f Filter) match(s *Session) bool {
@@ -127,7 +142,7 @@ func (f Filter) match(s *Session) bool {
 		}
 	}
 	if f.Text != "" {
-		hay := strings.ToLower(strings.Join([]string{s.Label(), s.Cwd, s.Agent, s.Location(), s.StatusText()}, "\n"))
+		hay := strings.ToLower(strings.Join([]string{s.Label(), s.Model, s.Cwd, s.Agent, s.Location(), s.StatusText()}, "\n"))
 		for _, word := range strings.Fields(strings.ToLower(f.Text)) {
 			if !strings.Contains(hay, word) {
 				return false

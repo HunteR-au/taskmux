@@ -38,15 +38,15 @@ Rows are grouped by status under coloured headers with counts, like the referenc
 
 ```
 ▾ NEEDS YOU (2)
-  1 claude    auth-refactor    api     work:2.0   ● permission prompt    4m
-  2 opencode  fix-parser       parser  work:3.1   ● question             1m
+  1 auth-refactor    opus-5-6       api     work:2.0   ● permission prompt    4m
+  2 fix-parser       gpt-5.2        parser  work:3.1   ● question             1m
 ▾ IDLE (2)
-  3 codex     landing-page     web     work:4.0   ○ idle                12m
-  4 claude    release-notes    docs    docs:0.0   ○ idle                 2h
+  3 landing-page     gpt-5.2-codex  web     work:4.0   ○ idle                12m
+  4 release-notes    sonnet-5-6     docs    docs:0.0   ○ idle                 2h
 ▾ WORKING (1)
-  5 pi        docs-pass        docs    -          ◐ working             30s
+  5 docs-pass        sonnet-5-6     docs    -          ◐ working             30s
 ▾ UNKNOWN (1)
-  6 goose     -                lab     lab:1.0    ? status unknown        -
+  6 pid-4120         -              lab     lab:1.0    ? status unknown        -
 
 4 hidden (1 needs you)
 ```
@@ -66,7 +66,7 @@ Rows are grouped by status under coloured headers with counts, like the referenc
 | Idle | Blue |
 | Working | Green |
 | Unknown | Grey |
-| Agent name | One fixed colour per agent, so you can pick out all Codex rows at a glance |
+| Model | The colour of the agent running it, so you can pick out all Codex rows at a glance |
 | Session name | Bright, the most readable thing in the row |
 | Folder, pane | Dim |
 | Time | Green, then yellow, then red as a session **needing you** waits longer (5 and 30 minutes). Dim elsewhere |
@@ -78,7 +78,7 @@ Rows are grouped by status under coloured headers with counts, like the referenc
 
 ### Fitting the space
 
-Drop columns in this order as width shrinks: pane, folder, reason, agent (shortened to two letters). Status symbol, session name and time always stay. A left or right dock is about 40 columns, so it uses the narrow form; a top or bottom dock uses the full row.
+Drop columns in this order as width shrinks: pane, folder, reason, model (shortened to 8 columns, and left out only when the window is tiny). Status symbol, session name and time always stay. A left or right dock is about 40 columns, so it uses the narrow form; a top or bottom dock uses the full row.
 
 ## Keyboard interface
 

@@ -22,6 +22,7 @@ type reportInput struct {
 	State     string `json:"state"`      // working, idle, waiting or ended
 	Reason    string `json:"reason"`     // for waiting: a short fixed phrase
 	Name      string `json:"name"`
+	Model     string `json:"model"`
 	Cwd       string `json:"cwd"`
 }
 
@@ -125,6 +126,7 @@ func report(in io.Reader, now time.Time) error {
 	}
 	r.SessionID, r.Reason = limit(r.SessionID, 128), limit(r.Reason, 80)
 	r.Name, r.Cwd = limit(r.Name, 200), limit(r.Cwd, 1024)
+	r.Model = limit(r.Model, 100)
 
 	var alive bool
 	if r.Started, alive = processStart(r.PID); !alive {
@@ -208,7 +210,7 @@ func collectReported() []*Session {
 		}
 		s := &Session{
 			file: p, seen: r.Screen != nil, Agent: r.Agent, ID: clean(r.SessionID), PID: r.PID, Status: status,
-			Reason: clean(r.Reason), Name: clean(r.Name), Cwd: clean(r.Cwd),
+			Reason: clean(r.Reason), Name: clean(r.Name), Model: clean(r.Model), Cwd: clean(r.Cwd),
 			reported: r.Pane, shared: r.Shared, prompted: r.Prompted,
 		}
 		if r.Shared {

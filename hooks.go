@@ -26,6 +26,7 @@ type hookInput struct {
 	Root           string   `json:"rootConversationId"`
 	AgentID        string   `json:"agentId"` // Copilot, only from a subagent
 	Cwd            string   `json:"cwd"`
+	Model          string   `json:"model"` // Cursor
 	Workspaces     []string `json:"workspace_roots"`
 	Notification   string   `json:"notification_type"`
 	Details        struct {
@@ -230,6 +231,9 @@ func saveHook(agent, event string, in io.Reader, pid uint32, at int64, now time.
 		}
 		if cwd != "" {
 			r.Cwd = limit(cwd, 1024)
+		}
+		if ev.Model != "" {
+			r.Model = limit(ev.Model, 100)
 		}
 	}
 	r.Pane = ownPane()

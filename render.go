@@ -70,24 +70,25 @@ func renderCells(cells []cell, bg color.Color) string {
 
 // columns says which optional columns fit.
 type columns struct {
-	pane, folder, reason, agent bool
+	pane, folder, reason, model bool
 	name                        int
+	tiny                        bool // no room for the model at all
 }
 
 const (
 	wMark, wNum, wSym, wTime             = 1, 2, 1, 4
-	wAgent, wShort, wFolder, wPane, wWhy = 11, 2, 14, 14, 20
+	wModel, wShort, wFolder, wPane, wWhy = 14, 8, 14, 14, 20
 )
 
 // fitColumns drops columns, least useful first, until the name has room.
 func fitColumns(width int) columns {
-	c := columns{pane: true, folder: true, reason: true, agent: true}
-	for _, drop := range []*bool{&c.pane, &c.folder, &c.reason, &c.agent, nil} {
+	c := columns{pane: true, folder: true, reason: true, model: true}
+	for _, drop := range []*bool{&c.pane, &c.folder, &c.reason, &c.model, nil} {
 		used := wMark + wNum + wTime + 3 // each fixed column plus its gap
 		for _, col := range []struct {
 			on        bool
 			full, alt int
-		}{{c.agent, wAgent, wShort}, {c.folder, wFolder, -1}, {c.pane, wPane, -1}, {c.reason, wWhy, wSym}} {
+		}{{c.model, wModel, wShort}, {c.folder, wFolder, -1}, {c.pane, wPane, -1}, {c.reason, wWhy, wSym}} {
 			if col.on {
 				used += col.full + 1
 			} else {
@@ -99,6 +100,10 @@ func fitColumns(width int) columns {
 			break
 		}
 		*drop = false
+	}
+	if c.name < wShort {
+		c.tiny = true
+		c.name += wShort + 1
 	}
 	c.name = max(c.name, 1)
 	return c
@@ -123,12 +128,15 @@ func renderRow(s *Session, num, width int, selected bool, now time.Time) string 
 	if !c.reason {
 		cells = append(cells, cell{text: look.symbol, width: wSym, color: *look.color})
 	}
-	if c.agent {
-		cells = append(cells, cell{text: s.Agent, width: wAgent, color: agent.color})
-	} else {
-		cells = append(cells, cell{text: agent.short, width: wShort, color: agent.color})
+	model := wShort
+	if c.model {
+		model = wModel
 	}
+	// The colour of the model says which agent is running it.
 	cells = append(cells, cell{text: s.Label(), width: c.name, color: nameColor, bold: s.Hidden == ""})
+	if !c.tiny {
+		cells = append(cells, cell{text: s.ModelName(), width: model, color: agent.color})
+	}
 	if c.folder {
 		cells = append(cells, cell{text: s.Folder(), width: wFolder, color: colDim})
 	}

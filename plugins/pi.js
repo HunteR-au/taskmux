@@ -17,6 +17,7 @@ export default function (pi) {
       state: asking ? "waiting" : ctx.isIdle() ? "idle" : "working",
       reason: asking ? "question" : "",
       name: pi.getSessionName() ?? "",
+      model: ctx.model?.id ?? "",
       cwd: ctx.cwd ?? "",
     }
   }

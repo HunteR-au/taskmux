@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,7 +48,53 @@ func collectClaude(ctx context.Context) ([]*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("claude agents --json: %s", commandError(err))
 	}
-	return parseClaude(out, readClaudeFiles())
+	sessions, err := parseClaude(out, readClaudeFiles())
+	dir := claudeDir()
+	for _, s := range sessions {
+		s.Model = claudeModel(dir, s.ID)
+	}
+	return sessions, err
+}
+
+// claudeModel is the model that last answered in a session, from its
+// transcript. The format is not documented, so it can come up empty.
+func claudeModel(dir, id string) string {
+	if dir == "" || !codexSessionID.MatchString(id) {
+		return ""
+	}
+	paths, _ := filepath.Glob(filepath.Join(dir, "projects", "*", id+".jsonl"))
+	model := ""
+	for _, p := range paths {
+		for _, line := range tailLines(p) {
+			if !bytes.Contains(line, []byte(`"model"`)) {
+				continue
+			}
+			var e struct {
+				Type      string `json:"type"`
+				Sidechain bool   `json:"isSidechain"` // a subagent's
+				Message   struct {
+					Model string `json:"model"`
+				} `json:"message"`
+			}
+			// Claude Code writes its own notices as "<synthetic>".
+			if json.Unmarshal(line, &e) == nil && e.Type == "assistant" && !e.Sidechain && !strings.HasPrefix(e.Message.Model, "<") && e.Message.Model != "" {
+				model = clean(e.Message.Model)
+			}
+		}
+	}
+	return model
+}
+
+// claudeDir is where Claude Code keeps its files.
+func claudeDir() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
 }
 
 func parseClaude(out []byte, files map[string]claudeFile) ([]*Session, error) {
@@ -118,13 +165,9 @@ func claudeStatus(e claudeEntry) Status {
 }
 
 func readClaudeFiles() map[string]claudeFile {
-	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	dir := claudeDir()
 	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil
-		}
-		dir = filepath.Join(home, ".claude")
+		return nil
 	}
 	paths, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json"))
 	files := map[string]claudeFile{}

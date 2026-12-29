@@ -195,6 +195,7 @@ func printJSON(l Listing) error {
 		Agent     string `json:"agent"`
 		SessionID string `json:"session_id"`
 		Name      string `json:"name"`
+		Model     string `json:"model,omitempty"`
 		Status    string `json:"status"`
 		Reason    string `json:"reason,omitempty"`
 		Seen      bool   `json:"seen_on_screen,omitempty"`
@@ -208,7 +209,7 @@ func printJSON(l Listing) error {
 	}
 	rows := []row{}
 	for _, s := range l.Rows() {
-		r := row{Agent: s.Agent, SessionID: s.ID, Name: s.Name, Status: strings.ReplaceAll(s.Status.String(), " ", "_"), Reason: s.Reason, Seen: s.seen, Cwd: s.Cwd, PID: s.PID, Host: s.Host, HiddenBy: s.Hidden}
+		r := row{Agent: s.Agent, SessionID: s.ID, Name: s.Name, Model: s.Model, Status: strings.ReplaceAll(s.Status.String(), " ", "_"), Reason: s.Reason, Seen: s.seen, Cwd: s.Cwd, PID: s.PID, Host: s.Host, HiddenBy: s.Hidden}
 		if !s.Since.IsZero() {
 			r.Since = s.Since.UTC().Format(time.RFC3339)
 		}

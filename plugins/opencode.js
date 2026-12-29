@@ -15,13 +15,14 @@ function follow(read) {
   }
 }
 
-function describe(info, id, folder, working, permission, question) {
+function describe(info, id, folder, working, permission, question, model = info?.model?.id) {
   const waiting = permission || question
   return {
     session_id: id ?? "",
     state: waiting ? "waiting" : working ? "working" : "idle",
     reason: permission ? "permission prompt" : question ? "question" : "",
     name: info?.title ?? "",
+    model: model ?? "",
     cwd: folder ?? "",
   }
 }
@@ -61,7 +62,8 @@ async function tui(api) {
     }
     const info = session.get(id)
     const status = session.status(id)?.type ?? "idle"
-    return describe(info, id, info?.directory ?? api.state.path.directory, status !== "idle", permission, question)
+    const last = session.messages?.(id)?.findLast((m) => m.role === "assistant")
+    return describe(info, id, info?.directory ?? api.state.path.directory, status !== "idle", permission, question, last?.modelID)
   })
   api.lifecycle.onDispose(() => {
     stops.forEach((off) => off())

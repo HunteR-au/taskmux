@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // The colours of the interface. Each can be changed under "colors" in the
@@ -40,19 +39,18 @@ var colorParts = map[string]*color.Color{
 }
 
 type agentLook struct {
-	short string
 	color color.Color
 }
 
 var agentLooks = map[string]agentLook{
-	"claude":      {"cl", lipgloss.Color("#f0a078")},
-	"opencode":    {"oc", lipgloss.Color("#5fd7c4")},
-	"codex":       {"cx", lipgloss.Color("#c9a6ff")},
-	"pi":          {"pi", lipgloss.Color("#f29ac2")},
-	"gemini":      {"ge", lipgloss.Color("#8ab4f8")},
-	"copilot":     {"co", lipgloss.Color("#a5d6a7")},
-	"cursor":      {"cu", lipgloss.Color("#e0e0a0")},
-	"antigravity": {"ag", lipgloss.Color("#ffb74d")},
+	"claude":      {lipgloss.Color("#f0a078")},
+	"opencode":    {lipgloss.Color("#5fd7c4")},
+	"codex":       {lipgloss.Color("#c9a6ff")},
+	"pi":          {lipgloss.Color("#f29ac2")},
+	"gemini":      {lipgloss.Color("#8ab4f8")},
+	"copilot":     {lipgloss.Color("#a5d6a7")},
+	"cursor":      {lipgloss.Color("#e0e0a0")},
+	"antigravity": {lipgloss.Color("#ffb74d")},
 }
 
 var (
@@ -70,7 +68,7 @@ func lookOf(agent string) agentLook {
 	if l, ok := agentLooks[agent]; ok {
 		return l
 	}
-	return agentLook{ansi.Truncate(agent, 2, ""), colBright}
+	return agentLook{colBright}
 }
 
 var (

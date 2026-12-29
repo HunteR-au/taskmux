@@ -72,7 +72,7 @@ func TestColors(t *testing.T) {
 	if err != nil || len(cfg.Colors) != 4 || len(cfg.Rules) != 1 {
 		t.Fatalf("%+v (%v)", cfg, err)
 	}
-	if *statusLooks[NeedsYou].color != lipgloss.Color("5") || lookOf("claude") != (agentLook{"cl", lipgloss.Color("#010203")}) || lookOf("goose").short != "go" || lookOf("goose").color != lipgloss.Color("5") {
+	if *statusLooks[NeedsYou].color != lipgloss.Color("5") || lookOf("claude") != (agentLook{lipgloss.Color("#010203")}) || lookOf("goose").color != lipgloss.Color("5") {
 		t.Error("colours not used")
 	}
 	header := renderHeader(Group{Status: NeedsYou}, 30, false, false)

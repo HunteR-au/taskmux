@@ -29,6 +29,7 @@ type codexEvent struct {
 	AgentID   string `json:"agent_id"`   // empty for the main agent
 	Cwd       string `json:"cwd"`
 	File      string `json:"transcript_path"`
+	Model     string `json:"model"`
 	Source    string `json:"source"`    // SessionStart
 	ToolName  string `json:"tool_name"` // PreToolUse
 	Kind      string `json:"kind"`      // model requests
@@ -179,6 +180,9 @@ func saveCodex(in io.Reader, pid uint32, at int64, shared bool, now time.Time) e
 	r.Agent, r.SessionID, r.PID, r.Started, r.Shared = "codex", ev.SessionID, pid, started, shared
 	if ev.AgentID == "" {
 		r.Cwd = limit(ev.Cwd, 1024)
+		if ev.Model != "" {
+			r.Model = limit(ev.Model, 100)
+		}
 	}
 	if title := codexTitle(ev.SessionID); title != "" {
 		r.Name = limit(title, 200)

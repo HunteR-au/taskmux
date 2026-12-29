@@ -95,6 +95,17 @@ The next time Codex starts, it says that hooks need review. They do nothing unti
 - Codex windows can share one background server, which does not say which window shows which session. `taskmux` then finds the pane by folder. With two such windows in one folder it shows no pane; start Codex with `--no-daemon` to avoid that.
 - After closing such a window, its row can stay as idle for up to 30 minutes.
 
+## Models
+
+Each row shows the session name and then the model, without `claude-`, the provider or the release date. The colour says which agent is running it. `-` means the agent does not say.
+
+| Agent | Model comes from |
+|---|---|
+| Claude Code | Its session file, so it shows after the first answer |
+| Codex, Cursor CLI | Their hooks |
+| pi, OpenCode | Their plugin. Run `taskmux setup pi` or `taskmux setup opencode` again after updating `taskmux` |
+| Copilot CLI, Gemini CLI, Antigravity CLI, others | Not shown |
+
 ## If something is missing
 
 ```powershell
