@@ -1,6 +1,6 @@
-// Written by `agstat setup opencode`. Remove with `agstat setup --remove opencode`.
+// Written by `taskmux setup opencode`. Remove with `taskmux setup --remove opencode`.
 //
-// Tells agstat whether the session open in this window is working, idle or
+// Tells taskmux whether the session open in this window is working, idle or
 // waiting for you. It only reads OpenCode's state: it never answers a prompt,
 // and sends no prompts, commands or output. It has no imports from OpenCode,
 // so that one file works with version 1 (`tui`) and version 2 (`setup`).
@@ -92,4 +92,4 @@ function setup(context) {
   })
 }
 
-export default { id: "agstat", tui, setup }
+export default { id: "taskmux", tui, setup }

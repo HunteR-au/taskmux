@@ -13,7 +13,7 @@ import (
 )
 
 // Gemini CLI, Copilot CLI, Cursor CLI and Antigravity CLI run
-// `agstat report <agent> <event>` as a hook. Such a process has one session
+// `taskmux report <agent> <event>` as a hook. Such a process has one session
 // open at a time, so there is one record for each process.
 
 // hookInput has the fields that we use of all of them. Prompts, commands and

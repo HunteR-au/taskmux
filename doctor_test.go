@@ -19,12 +19,12 @@ func TestAdvice(t *testing.T) {
 		want      string
 	}{
 		{false, notConnected, time.Time{}, ""},
-		{true, notConnected, time.Time{}, "x is not connected; run: agstat setup x"},
+		{true, notConnected, time.Time{}, "x is not connected; run: taskmux setup x"},
 		{true, "C:\\f: bad file", time.Time{}, "x: C:\\f: bad file"},
 		{true, "connected", time.Time{}, "x has not reported yet"},
 		{true, "connected, once you have trusted the hooks in Codex", seen, ""},
 		{true, "connected", seen, ""},
-		{true, connectedElsewhere + "; run: agstat setup x", seen, "x is connected to another"},
+		{true, connectedElsewhere + "; run: taskmux setup x", seen, "x is connected to another"},
 		{false, "connected", seen, "x is connected, but xx is not on PATH"},
 	} {
 		got := checkup{agent: "x", program: "xx", status: c.status, installed: c.installed, last: c.last}.advice()

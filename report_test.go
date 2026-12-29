@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 func testData(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("AGSTAT_DATA", dir)
+	t.Setenv("TASKMUX_DATA", dir)
 	for _, v := range []string{"TMUX", "TMUX_PANE", "PSMUX_SESSION"} {
 		t.Setenv(v, "")
 	}
@@ -150,7 +150,7 @@ func TestPluginEntryEditing(t *testing.T) {
 			t.Error("adding twice must do nothing")
 		}
 		out, changed, err := removePluginEntry(added, opencodeEntry)
-		if err != nil || !changed || bytes.Contains(out, []byte("agstat")) {
+		if err != nil || !changed || bytes.Contains(out, []byte("taskmux")) {
 			t.Errorf("remove: %s (%v)", out, err)
 		}
 	}
@@ -220,7 +220,7 @@ func TestSetupAndRemoveLeaveNoTrace(t *testing.T) {
 		os.WriteFile(cfg, bytes.Replace(b, []byte("{"), []byte(`{"theme":"new",`), 1), 0o600)
 		apply(planOpencodeRemove(dir))
 		b, _ = os.ReadFile(cfg)
-		if !bytes.Contains(b, []byte(`"new"`)) || bytes.Contains(b, []byte("agstat")) {
+		if !bytes.Contains(b, []byte(`"new"`)) || bytes.Contains(b, []byte("taskmux")) {
 			t.Errorf("config = %s", b)
 		}
 	})

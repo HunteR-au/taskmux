@@ -21,7 +21,7 @@ import (
 // switches that client, so agents are never moved.
 
 const (
-	dockPrefix  = "agstat-dock-"
+	dockPrefix  = "taskmux-dock-"
 	dockSession = "dock"
 	dockKey     = "M-a" // Alt+a: shows or hides the list. The only key we take.
 )
@@ -115,7 +115,7 @@ func runDockList(args []string) error {
 	server, _, _ := ownClient()
 	list := os.Getenv("TMUX_PANE")
 	if !strings.HasPrefix(server, dockPrefix) || list == "" {
-		return errors.New("use: agstat dock")
+		return errors.New("use: taskmux dock")
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -132,7 +132,7 @@ func runDockList(args []string) error {
 // would make psmux refuse to run inside psmux.
 func runDockView(args []string) error {
 	if len(args) != 1 && len(args) != 2 {
-		return errors.New("use: agstat dock")
+		return errors.New("use: taskmux dock")
 	}
 	p := &Pane{Session: args[0]}
 	if len(args) == 2 {

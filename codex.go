@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Codex runs `agstat report codex` as a hook. One Codex process can hold
+// Codex runs `taskmux report codex` as a hook. One Codex process can hold
 // several sessions, and a session can have subagents that ask on their own,
 // so a record keeps the state of each of them.
 

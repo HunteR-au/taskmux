@@ -1,4 +1,4 @@
-// Command agstat shows which coding agents need you and where they are in
+// Command taskmux shows which coding agents need you and where they are in
 // psmux.
 package main
 
@@ -18,27 +18,27 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-const usage = `agstat - see which coding agents need you
+const usage = `taskmux - see which coding agents need you
 
-  agstat [options]            print the list once
-  agstat ui [options]         open the interactive list
-  agstat dock [left|right|top|bottom] [options]
-                              list on one edge, chosen agent in the rest
-  agstat pick [options]       choose one agent, then close; for a psmux popup
-  agstat go <name|id>         switch psmux to a session
-  agstat go --next            switch to the session that has waited longest
+  taskmux [options]            print the list once
+  taskmux ui [options]         open the interactive list
+  taskmux dock [left|right|top|bottom] [options]
+                               list on one edge, chosen agent in the rest
+  taskmux pick [options]       choose one agent, then close; for a psmux popup
+  taskmux go <name|id>         switch psmux to a session
+  taskmux go --next            switch to the session that has waited longest
 
-  agstat hide <name|id>       hide one session
-  agstat hide --name <glob>   hide sessions by name, now and in future
-  agstat hide --cwd <folder>  hide sessions in a folder
-  agstat hide --agent <name>  hide an agent
-  agstat rules                list hide rules
-  agstat unhide <number>      remove a hide rule
+  taskmux hide <name|id>       hide one session
+  taskmux hide --name <glob>   hide sessions by name, now and in future
+  taskmux hide --cwd <folder>  hide sessions in a folder
+  taskmux hide --agent <name>  hide an agent
+  taskmux rules                list hide rules
+  taskmux unhide <number>      remove a hide rule
 
-  agstat setup                show which agents are connected
-  agstat setup <agent>        connect one; undo with --remove
-  agstat setup psmux          add psmux keys for pick and go --next
-  agstat doctor               check what is installed, connected and reporting
+  taskmux setup                show which agents are connected
+  taskmux setup <agent>        connect one; undo with --remove
+  taskmux setup psmux          add psmux keys for pick and go --next
+  taskmux doctor               check what is installed, connected and reporting
 
 Options:
   --all                include hidden sessions
@@ -51,7 +51,7 @@ Options:
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(os.Stderr, "agstat:", err)
+			fmt.Fprintln(os.Stderr, "taskmux:", err)
 			os.Exit(1)
 		}
 		fmt.Print(usage)
@@ -91,7 +91,7 @@ func run(args []string) error {
 	case "help":
 		return flag.ErrHelp
 	}
-	return fmt.Errorf("unknown command %q; try agstat help", cmd)
+	return fmt.Errorf("unknown command %q; try taskmux help", cmd)
 }
 
 func runPick(args []string) error {
@@ -103,7 +103,7 @@ func runPick(args []string) error {
 }
 
 func newFlags() *flag.FlagSet {
-	fs := flag.NewFlagSet("agstat", flag.ContinueOnError)
+	fs := flag.NewFlagSet("taskmux", flag.ContinueOnError)
 	fs.SetOutput(new(strings.Builder)) // main prints errors and usage
 	return fs
 }
@@ -159,7 +159,7 @@ func runList(ui bool, args []string) error {
 
 	snap := collect(context.Background())
 	for _, w := range snap.Warnings {
-		fmt.Fprintln(os.Stderr, "agstat: warning:", w)
+		fmt.Fprintln(os.Stderr, "taskmux: warning:", w)
 	}
 	if snap.failed() {
 		return errors.New("could not read any agent, so the list would be misleading")
@@ -261,7 +261,7 @@ func runGo(args []string) error {
 		return err
 	}
 	if *next == (fs.NArg() == 1) || fs.NArg() > 1 {
-		return errors.New("use: agstat go <name|id>, or agstat go --next")
+		return errors.New("use: taskmux go <name|id>, or taskmux go --next")
 	}
 	ctx := context.Background()
 	snap, err := liveSessions(ctx)
@@ -336,7 +336,7 @@ func runHide(args []string) error {
 		return err
 	}
 	if fs.NArg() > 1 || (fs.NArg() == 1) == (r != Rule{}) {
-		return errors.New("use: agstat hide <name|id>, or one of --name, --cwd, --agent")
+		return errors.New("use: taskmux hide <name|id>, or one of --name, --cwd, --agent")
 	}
 	if fs.NArg() == 1 {
 		snap, err := liveSessions(context.Background())
@@ -368,7 +368,7 @@ func runHide(args []string) error {
 
 func runUnhide(args []string) error {
 	if len(args) != 1 {
-		return errors.New("use: agstat unhide <number>; see agstat rules")
+		return errors.New("use: taskmux unhide <number>; see taskmux rules")
 	}
 	n, err := strconv.Atoi(args[0])
 	cfg, cerr := loadConfig()
@@ -376,7 +376,7 @@ func runUnhide(args []string) error {
 		return cerr
 	}
 	if err != nil || n < 1 || n > len(cfg.Rules) {
-		return fmt.Errorf("no rule %s; see agstat rules", args[0])
+		return fmt.Errorf("no rule %s; see taskmux rules", args[0])
 	}
 	gone := cfg.Rules[n-1]
 	if _, err := updateConfig(func(c *Config) { c.removeRules(func(r Rule) bool { return r == gone }) }); err != nil {

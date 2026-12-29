@@ -22,12 +22,12 @@ func applyPlan(t *testing.T, p plan, err error) {
 }
 
 const (
-	oldExe = `C:\a\agstat.exe`
-	newExe = `C:\b\agstat.exe`
+	oldExe = `C:\a\taskmux.exe`
+	newExe = `C:\b\taskmux.exe`
 )
 
 func TestHookFilesOfOtherAgents(t *testing.T) {
-	const mine = `C:\\mine\\notagstat.exe report gemini`
+	const mine = `C:\\mine\\nottaskmux.exe report gemini`
 	for _, c := range []struct {
 		agent    string
 		describe func(string) (hookFile, error)
@@ -56,7 +56,7 @@ func TestHookFilesOfOtherAgents(t *testing.T) {
 			}
 			run(oldExe, false)
 			b := run(newExe, false)
-			if n := strings.Count(string(b), `C:\\b\\agstat.exe report `+c.agent); n != c.events || bytes.Contains(b, []byte(`C:\\a\\`)) {
+			if n := strings.Count(string(b), `C:\\b\\taskmux.exe report `+c.agent); n != c.events || bytes.Contains(b, []byte(`C:\\a\\`)) {
 				t.Errorf("%s: %d hooks in\n%s", c.agent, n, b)
 			}
 			if src == c.src && !bytes.Contains(b, []byte(mine)) {
@@ -83,11 +83,11 @@ func TestAntigravityFile(t *testing.T) {
 			t.Error("adding twice must do nothing")
 		}
 		moved, _, err := addAntigravity(b, newExe)
-		if err != nil || strings.Count(string(moved), `C:\\b\\agstat.exe report antigravity`) != 4 || bytes.Contains(moved, []byte(`C:\\a\\`)) {
+		if err != nil || strings.Count(string(moved), `C:\\b\\taskmux.exe report antigravity`) != 4 || bytes.Contains(moved, []byte(`C:\\a\\`)) {
 			t.Errorf("moved: %s (%v)", moved, err)
 		}
 		left, changed, err := removeAntigravity(moved)
-		if err != nil || !changed || bytes.Contains(left, []byte("agstat")) || strings.Contains(src, "lint") && !bytes.Contains(left, []byte(`"lint": {"Stop"`)) {
+		if err != nil || !changed || bytes.Contains(left, []byte("taskmux")) || strings.Contains(src, "lint") && !bytes.Contains(left, []byte(`"lint": {"Stop"`)) {
 			t.Errorf("removed: %s (%v)", left, err)
 		}
 	}
@@ -101,7 +101,7 @@ func TestAntigravityFile(t *testing.T) {
 func TestOwnFiles(t *testing.T) {
 	testData(t)
 	dir := t.TempDir()
-	path := filepath.Join(dir, "hooks", "agstat.json")
+	path := filepath.Join(dir, "hooks", "taskmux.json")
 	var p plan
 	p.writeFile(path, copilotFile(oldExe))
 	applyPlan(t, p, nil)

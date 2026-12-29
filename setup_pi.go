@@ -18,7 +18,7 @@ func piExtensionPath() (string, error) {
 		}
 		dir = filepath.Join(home, ".pi", "agent")
 	}
-	return filepath.Join(dir, "extensions", "agstat.js"), nil
+	return filepath.Join(dir, "extensions", "taskmux.js"), nil
 }
 
 func piSetup(remove bool) (plan, error) {

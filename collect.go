@@ -16,7 +16,7 @@ type Snapshot struct {
 
 	panes    []*Pane
 	byHost   map[uint32]*Pane // the same, by console
-	reported []*Session       // from `agstat report`
+	reported []*Session       // from `taskmux report`
 	found    []*Session       // every agent process in a pane
 }
 
@@ -24,7 +24,7 @@ type Snapshot struct {
 // wrongly look like "nothing is running".
 func (s Snapshot) failed() bool { return s.ClaudeFailed && len(s.Sessions) == 0 }
 
-// setReported replaces the sessions that came from `agstat report`.
+// setReported replaces the sessions that came from `taskmux report`.
 func (s *Snapshot) setReported(reported []*Session) {
 	s.reported = reported
 	var table map[uint32]process

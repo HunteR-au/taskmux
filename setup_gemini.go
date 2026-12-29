@@ -13,7 +13,7 @@ func geminiFile(exe string) (hookFile, error) {
 	exe, err := plainExe(exe)
 	f := hookFile{agent: "gemini", entries: map[string]any{}}
 	for _, event := range geminiHooks {
-		f.entries[event] = hookGroup{Hooks: []hookCommand{{Name: "agstat", Type: "command", Command: exe + " report gemini " + event, Timeout: 5000}}}
+		f.entries[event] = hookGroup{Hooks: []hookCommand{{Name: "taskmux", Type: "command", Command: exe + " report gemini " + event, Timeout: 5000}}}
 	}
 	return f, err
 }

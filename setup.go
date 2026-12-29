@@ -27,9 +27,9 @@ var pluginReporter string
 var opencodePlugin string
 
 // opencodeEntry is relative to tui.json, so it survives moving the folder.
-const opencodeEntry = "./plugins/agstat/tui.js"
+const opencodeEntry = "./plugins/taskmux/tui.js"
 
-// connection is something that `agstat setup` can connect.
+// connection is something that `taskmux setup` can connect.
 type connection struct {
 	name    string
 	program string // what to look for on PATH; empty for psmux itself
@@ -189,7 +189,7 @@ func opencodeStatus() string {
 	if err != nil {
 		return err.Error()
 	}
-	return fileStatus("opencode", filepath.Join(dir, "plugins", "agstat", "tui.js"), func(exe string) string { return pluginFor(opencodePlugin, exe) })
+	return fileStatus("opencode", filepath.Join(dir, "plugins", "taskmux", "tui.js"), func(exe string) string { return pluginFor(opencodePlugin, exe) })
 }
 
 // setupRecord remembers a config file as it was, so that remove can put back
@@ -365,7 +365,7 @@ func planOpencode(dir string, major int) (plan, error) {
 	if err != nil {
 		return p, err
 	}
-	p.writeFile(filepath.Join(dir, "plugins", "agstat", "tui.js"), pluginFor(opencodePlugin, exe))
+	p.writeFile(filepath.Join(dir, "plugins", "taskmux", "tui.js"), pluginFor(opencodePlugin, exe))
 	if major != 1 {
 		return p, nil // version 2 finds it by itself
 	}
@@ -374,11 +374,11 @@ func planOpencode(dir string, major int) (plan, error) {
 }
 
 // pluginFor completes a plugin: the part that all of them share, and where
-// agstat.exe is.
+// taskmux.exe is.
 func pluginFor(plugin, exe string) string {
 	quoted, _ := json.Marshal(exe)
 	plugin = strings.Replace(plugin, "//@reporter\n", pluginReporter, 1)
-	return strings.Replace(plugin, `"__AGSTAT_EXE__"`, string(quoted), 1)
+	return strings.Replace(plugin, `"__TASKMUX_EXE__"`, string(quoted), 1)
 }
 
 // writeFile plans a file that is all ours.
@@ -414,7 +414,7 @@ func fileStatus(agent, path string, text func(exe string) string) string {
 		return notConnected
 	}
 	if exe, err := os.Executable(); err == nil && string(b) != text(exe) {
-		return connectedElsewhere + "; run: agstat setup " + agent
+		return connectedElsewhere + "; run: taskmux setup " + agent
 	}
 	return "connected"
 }
@@ -436,7 +436,7 @@ func planOpencodeRemove(dir string) (plan, error) {
 	if err := p.undo(opencodeEdit(dir)); err != nil {
 		return p, err
 	}
-	folder := filepath.Join(dir, "plugins", "agstat")
+	folder := filepath.Join(dir, "plugins", "taskmux")
 	if _, err := os.Stat(folder); err == nil {
 		p.add("delete the plugin in "+folder, func() error {
 			if err := os.Remove(filepath.Join(folder, "tui.js")); err != nil && !errors.Is(err, fs.ErrNotExist) {

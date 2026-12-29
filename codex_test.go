@@ -158,7 +158,7 @@ func TestPlaceShared(t *testing.T) {
 }
 
 func TestProcessInfo(t *testing.T) {
-	table := map[uint32]process{5: {4, "agstat.exe"}, 4: {3, "pwsh.exe"}, 3: {2, "Codex.exe"}, 2: {1, "codex.exe"}, 9: {9, "loop.exe"}}
+	table := map[uint32]process{5: {4, "taskmux.exe"}, 4: {3, "pwsh.exe"}, 3: {2, "Codex.exe"}, 2: {1, "codex.exe"}, 9: {9, "loop.exe"}}
 	if p, child := ancestor(table, 5, codexExe); p != 3 || child != 4 {
 		t.Errorf("ancestor = %d, %d", p, child)
 	}
@@ -172,17 +172,17 @@ func TestProcessInfo(t *testing.T) {
 }
 
 func TestCodexHooksFile(t *testing.T) {
-	file, err := codexFile(`C:\tools\agstat.exe`)
+	file, err := codexFile(`C:\tools\taskmux.exe`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`C:\no such dir\agstat.exe`, `C:\a&b\agstat.exe`, `C:\a$(b)\agstat.exe`, `C:\tools\other.exe`} {
+	for _, bad := range []string{`C:\no such dir\taskmux.exe`, `C:\a&b\taskmux.exe`, `C:\a$(b)\taskmux.exe`, `C:\tools\other.exe`} {
 		if c, err := plainExe(bad); err == nil {
 			t.Errorf("%s gave %q", bad, c)
 		}
 	}
-	elsewhere, _ := codexFile(`D:\new\agstat.exe`)
-	const other = `{"type":"command","command":"C:\\x\\notagstat.exe report codexx","timeout":5}`
+	elsewhere, _ := codexFile(`D:\new\taskmux.exe`)
+	const other = `{"type":"command","command":"C:\\x\\nottaskmux.exe report codexx","timeout":5}`
 	for _, src := range []string{
 		"", "{}", `{"hooks":{}}`,
 		"{\n  \"description\": \"mine\",\n  \"hooks\": {\n    \"Stop\": [ { \"hooks\": [ " + other + " ] } ],\n    \"PostToolUse\": [ { \"matcher\": \"Bash\", \"hooks\": [ " + other + " ] } ]\n  }\n}\n",
@@ -192,7 +192,7 @@ func TestCodexHooksFile(t *testing.T) {
 			t.Fatalf("%s: %s (%v)", src, added, err)
 		}
 		_, events, _, _ := file.parse(added)
-		if !file.upToDate(events) || strings.Count(string(added), "notagstat") != strings.Count(src, "notagstat") {
+		if !file.upToDate(events) || strings.Count(string(added), "nottaskmux") != strings.Count(src, "nottaskmux") {
 			t.Errorf("added: %s", added)
 		}
 		if _, again, _ := file.add(added); again {
@@ -203,12 +203,12 @@ func TestCodexHooksFile(t *testing.T) {
 			t.Errorf("moved: %s (%v)", moved, err)
 		}
 		removed, changed, err := file.remove(moved)
-		if err != nil || !changed || bytes.Contains(removed, []byte(`agstat.exe report codex"`)) || strings.Count(string(removed), "notagstat") != strings.Count(src, "notagstat") {
+		if err != nil || !changed || bytes.Contains(removed, []byte(`taskmux.exe report codex"`)) || strings.Count(string(removed), "nottaskmux") != strings.Count(src, "nottaskmux") {
 			t.Errorf("removed: %s (%v)", removed, err)
 		}
 	}
 	// Ours in one group with somebody else's.
-	mixed := `{"hooks":{"Stop":[{"hooks":[` + other + `,{"type":"command","command":"C:\\t\\agstat.exe report codex"}]}]}}`
+	mixed := `{"hooks":{"Stop":[{"hooks":[` + other + `,{"type":"command","command":"C:\\t\\taskmux.exe report codex"}]}]}}`
 	if out, _, err := file.remove([]byte(mixed)); err != nil || string(out) != `{"hooks":{"Stop":[{"hooks":[`+other+`]}]}}` {
 		t.Errorf("mixed: %s (%v)", out, err)
 	}
@@ -229,9 +229,9 @@ func TestCodexSetupAfterMoving(t *testing.T) {
 		if existing {
 			os.WriteFile(file, []byte(original), 0o600)
 		}
-		apply(planCodex(dir, `C:\a\agstat.exe`, false))
-		apply(planCodex(dir, `C:\b\agstat.exe`, false))
-		apply(planCodex(dir, `C:\b\agstat.exe`, true))
+		apply(planCodex(dir, `C:\a\taskmux.exe`, false))
+		apply(planCodex(dir, `C:\b\taskmux.exe`, false))
+		apply(planCodex(dir, `C:\b\taskmux.exe`, true))
 		b, err := os.ReadFile(file)
 		if existing && string(b) != original || !existing && err == nil {
 			t.Errorf("existing=%v: left %q", existing, b)

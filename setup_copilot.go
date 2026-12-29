@@ -47,7 +47,7 @@ func copilotHookPath() (string, error) {
 		}
 		dir = filepath.Join(home, ".copilot")
 	}
-	return filepath.Join(dir, "hooks", "agstat.json"), nil
+	return filepath.Join(dir, "hooks", "taskmux.json"), nil
 }
 
 func copilotSetup(remove bool) (plan, error) {

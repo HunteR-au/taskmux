@@ -62,7 +62,7 @@ func (r Rule) match(s *Session) bool {
 	return false
 }
 
-// Config is ~/.agstat.json.
+// Config is ~/.taskmux.json.
 type Config struct {
 	IdleCutoff string            `json:"idle_cutoff"` // "0" turns it off
 	Rules      []Rule            `json:"rules"`
@@ -74,14 +74,14 @@ type Config struct {
 }
 
 func configPath() (string, error) {
-	if p := os.Getenv("AGSTAT_CONFIG"); p != "" {
+	if p := os.Getenv("TASKMUX_CONFIG"); p != "" {
 		return p, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".agstat.json"), nil
+	return filepath.Join(home, ".taskmux.json"), nil
 }
 
 func loadConfig() (*Config, error) {

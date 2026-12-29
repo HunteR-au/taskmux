@@ -686,9 +686,9 @@ func (m *model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	v.WindowTitle = "agstat"
+	v.WindowTitle = "taskmux"
 	if n := m.needsCount(); n > 0 {
-		v.WindowTitle = fmt.Sprintf("(%d) agstat", n)
+		v.WindowTitle = fmt.Sprintf("(%d) taskmux", n)
 	}
 	return v
 }

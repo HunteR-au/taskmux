@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// reportInput is what an agent's hook or plugin sends to `agstat report` on
+// reportInput is what an agent's hook or plugin sends to `taskmux report` on
 // standard input. It arrives from inside another program, so none of it is
 // trusted.
 type reportInput struct {
@@ -56,17 +56,17 @@ var agentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 // dataDir is in the home folder rather than %LOCALAPPDATA%, because Windows
 // gives programs started by some packaged apps a private copy of that one.
 func dataDir() (string, error) {
-	if d := os.Getenv("AGSTAT_DATA"); d != "" {
+	if d := os.Getenv("TASKMUX_DATA"); d != "" {
 		return d, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".agstat"), nil
+	return filepath.Join(home, ".taskmux"), nil
 }
 
-// runReport never fails the caller: an agent must not notice if agstat is
+// runReport never fails the caller: an agent must not notice if taskmux is
 // broken. The last problem is kept in a file instead.
 func runReport(args []string, in io.Reader) error {
 	send := report
@@ -228,7 +228,7 @@ func collectReported() []*Session {
 
 // writeFile replaces a file in one step, so that readers never see half of it.
 func writeFile(path string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".agstat-*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".taskmux-*.tmp")
 	if err != nil {
 		return err
 	}

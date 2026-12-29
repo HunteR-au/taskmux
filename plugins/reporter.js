@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process"
 
-const AGSTAT = "__AGSTAT_EXE__"
+const TASKMUX = "__TASKMUX_EXE__"
 const POLL_MS = 300
 
 // Sends the newest state, one report at a time, so that they cannot arrive
@@ -23,7 +23,7 @@ function reporter(agent) {
       pump()
     }
     try {
-      const child = spawn(AGSTAT, ["report"], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true })
+      const child = spawn(TASKMUX, ["report"], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true })
       child.on("error", () => done(true))
       child.on("close", () => done(false))
       child.stdin.on("error", () => {})
@@ -43,7 +43,7 @@ function reporter(agent) {
       next = undefined
       const body = JSON.stringify({ agent, pid: process.pid, state: "ended" })
       try {
-        spawnSync(AGSTAT, ["report"], { input: body, stdio: ["pipe", "ignore", "ignore"], windowsHide: true, timeout: 2000 })
+        spawnSync(TASKMUX, ["report"], { input: body, stdio: ["pipe", "ignore", "ignore"], windowsHide: true, timeout: 2000 })
       } catch {}
     },
   }

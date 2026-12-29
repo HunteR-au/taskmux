@@ -21,7 +21,7 @@ func sess(name string, st Status, ago time.Duration) *Session {
 
 func testConfig(t *testing.T) *Config {
 	t.Helper()
-	t.Setenv("AGSTAT_CONFIG", filepath.Join(t.TempDir(), "cfg.json"))
+	t.Setenv("TASKMUX_CONFIG", filepath.Join(t.TempDir(), "cfg.json"))
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestFindPane(t *testing.T) {
 }
 
 func TestServersFromFiles(t *testing.T) {
-	got := serversFromFiles([]string{`C:\h\.psmux\work.port`, `C:\h\.psmux\__warm__.port`, `C:\h\.psmux\dev__a.port`, `C:\h\.psmux\dev____warm__.port`, `C:\h\.psmux\agstat-dock-12__dock.port`})
+	got := serversFromFiles([]string{`C:\h\.psmux\work.port`, `C:\h\.psmux\__warm__.port`, `C:\h\.psmux\dev__a.port`, `C:\h\.psmux\dev____warm__.port`, `C:\h\.psmux\taskmux-dock-12__dock.port`})
 	if fmt.Sprintf("%q", got) != `["" "dev"]` {
 		t.Errorf("servers = %q", got)
 	}

@@ -13,8 +13,8 @@ import (
 // The keys go into your psmux config between two marks, so that they can be
 // taken out again.
 const (
-	keysBegin = "# agstat keys: begin"
-	keysEnd   = "# agstat keys: end"
+	keysBegin = "# taskmux keys: begin"
+	keysEnd   = "# taskmux keys: end"
 )
 
 var (
@@ -46,7 +46,7 @@ func fileExists(path string) bool {
 
 func psmuxKeys(exe string) (string, error) {
 	if strings.ContainsAny(exe, `'"$#%;`+"`") {
-		return "", fmt.Errorf("psmux cannot run %s from a key; move agstat.exe to a folder without special characters", exe)
+		return "", fmt.Errorf("psmux cannot run %s from a key; move taskmux.exe to a folder without special characters", exe)
 	}
 	exe = filepath.ToSlash(exe) // psmux may read a backslash as an escape
 	return keysBegin + "\n" +
@@ -88,7 +88,7 @@ func removePsmuxKeys(src []byte) ([]byte, bool, error) {
 func psmuxEdit(path, keys string) configEdit {
 	return configEdit{
 		agent: "psmux", path: path,
-		what:   "prefix g opens agstat pick in a popup, prefix G goes to the agent that has waited longest",
+		what:   "prefix g opens taskmux pick in a popup, prefix G goes to the agent that has waited longest",
 		add:    func(b []byte) ([]byte, bool, error) { return addPsmuxKeys(b, keys) },
 		remove: removePsmuxKeys,
 	}
@@ -133,7 +133,7 @@ func psmuxStatus() string {
 	if exe, err := os.Executable(); err == nil {
 		if keys, err := psmuxKeys(exe); err == nil {
 			if _, changed, _ := addPsmuxKeys(b, keys); changed {
-				return "keys are for another agstat.exe; run: agstat setup psmux"
+				return "keys are for another taskmux.exe; run: taskmux setup psmux"
 			}
 		}
 	}

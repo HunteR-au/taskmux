@@ -99,11 +99,11 @@ func TestDockAndPickKeys(t *testing.T) {
 }
 
 func TestPsmuxKeys(t *testing.T) {
-	keys, err := psmuxKeys(`C:\my tools\agstat.exe`)
-	if err != nil || !strings.Contains(keys, `"& 'C:/my tools/agstat.exe' pick"`) {
+	keys, err := psmuxKeys(`C:\my tools\taskmux.exe`)
+	if err != nil || !strings.Contains(keys, `"& 'C:/my tools/taskmux.exe' pick"`) {
 		t.Fatalf("%q %v", keys, err)
 	}
-	if _, err := psmuxKeys(`C:\o'brien\agstat.exe`); err == nil {
+	if _, err := psmuxKeys(`C:\o'brien\taskmux.exe`); err == nil {
 		t.Error("a quote in the path would break the key")
 	}
 	for _, src := range []string{"", "set -g prefix C-p\n", "set -g a b\r\nbind x y\r\n"} {
@@ -115,7 +115,7 @@ func TestPsmuxKeys(t *testing.T) {
 			t.Errorf("adding twice must do nothing: %q", added)
 		}
 		moved, changed, _ := addPsmuxKeys(added, strings.ReplaceAll(keys, "my tools", "new"))
-		if !changed || strings.Count(string(moved), "agstat.exe") != 2 || strings.Contains(string(moved), "my tools") {
+		if !changed || strings.Count(string(moved), "taskmux.exe") != 2 || strings.Contains(string(moved), "my tools") {
 			t.Errorf("moved: %q", moved)
 		}
 		if out, _, _ := removePsmuxKeys(added); string(out) != src {

@@ -1,6 +1,6 @@
 # taskmux
 
-`agstat` shows which coding agents need you and where they are in psmux. Windows only.
+`taskmux` shows which coding agents need you and where they are in psmux. Windows only.
 
 It can tell what these are doing: Claude Code, OpenCode, Codex, Copilot CLI, Gemini CLI, pi, Cursor CLI and Antigravity CLI. Other agents in psmux are listed too, but only as "status unknown". The design is in [SPEC.md](SPEC.md).
 
@@ -11,18 +11,18 @@ It can tell what these are doing: Claude Code, OpenCode, Codex, Copilot CLI, Gem
 ## Build
 
 ```powershell
-go build -o agstat.exe .
+go build -o taskmux.exe .
 ```
 
 ## Use
 
 ```powershell
-agstat                      # print the list once
-agstat ui                   # watch window; press ? for keys
-agstat go <name|id>         # switch psmux to a session
-agstat go --next            # switch to the session that has waited longest
-agstat hide <name|id>       # also: --name <glob>, --cwd <folder>, --agent <name>
-agstat rules                # list hide rules; remove one with: agstat unhide <number>
+taskmux                      # print the list once
+taskmux ui                   # watch window; press ? for keys
+taskmux go <name|id>         # switch psmux to a session
+taskmux go --next            # switch to the session that has waited longest
+taskmux hide <name|id>       # also: --name <glob>, --cwd <folder>, --agent <name>
+taskmux rules                # list hide rules; remove one with: taskmux unhide <number>
 ```
 
 Options: `--all`, `--psmux` (only sessions in psmux), `--agent a,b`, `--older-than 2h`, `--json`.
@@ -32,7 +32,7 @@ In the watch window, `Enter` or a row number switches your last used psmux windo
 ## Dock
 
 ```powershell
-agstat dock          # or: agstat dock right, top, bottom
+taskmux dock          # or: taskmux dock right, top, bottom
 ```
 
 Run it in a terminal of its own, outside psmux. The list stays on one edge and the rest shows the chosen agent, in a normal psmux window. Your agents are never moved, and closing the dock leaves them running.
@@ -52,11 +52,11 @@ Edge and size are remembered. If a session is also open in another window, psmux
 
 ## Popup picker
 
-`agstat pick` shows the list, switches the window it was opened in, and closes. `Esc` closes it without switching. To open it with a key:
+`taskmux pick` shows the list, switches the window it was opened in, and closes. `Esc` closes it without switching. To open it with a key:
 
 ```powershell
-agstat setup psmux            # shows the changes and asks first
-agstat setup --remove psmux   # undoes them
+taskmux setup psmux            # shows the changes and asks first
+taskmux setup --remove psmux   # undoes them
 ```
 
 This adds two keys after your psmux prefix: `g` opens the picker in a popup, and `G` goes straight to the agent that has waited longest. If you already use `g` or `G` there, it changes nothing and prints the lines to add yourself.
@@ -66,14 +66,14 @@ This adds two keys after your psmux prefix: `g` opens the picker in a popup, and
 Claude Code needs no setup. The others do:
 
 ```powershell
-agstat setup                   # show which agents are connected
-agstat setup gemini            # shows the changes and asks first
-agstat setup --remove gemini   # undoes them
+taskmux setup                   # show which agents are connected
+taskmux setup gemini            # shows the changes and asks first
+taskmux setup --remove gemini   # undoes them
 ```
 
 Names: `opencode`, `codex`, `copilot`, `gemini`, `pi`, `cursor`, `antigravity`. Restart the agent afterwards.
 
-What setup writes contains the path of `agstat.exe`, so run it again if you move that file. For all but OpenCode, Copilot CLI and pi, the path may have no spaces or special characters.
+What setup writes contains the path of `taskmux.exe`, so run it again if you move that file. For all but OpenCode, Copilot CLI and pi, the path may have no spaces or special characters.
 
 A status with a `~` was read from the agent's screen, because the agent did not report it. An update of the agent can break that.
 
@@ -92,36 +92,36 @@ A status with a `~` was read from the agent's screen, because the agent did not 
 The next time Codex starts, it says that hooks need review. They do nothing until you trust them there or with `/hooks`, and again after `setup` changes them.
 
 - A session appears after its first prompt.
-- Codex windows can share one background server, which does not say which window shows which session. `agstat` then finds the pane by folder. With two such windows in one folder it shows no pane; start Codex with `--no-daemon` to avoid that.
+- Codex windows can share one background server, which does not say which window shows which session. `taskmux` then finds the pane by folder. With two such windows in one folder it shows no pane; start Codex with `--no-daemon` to avoid that.
 - After closing such a window, its row can stay as idle for up to 30 minutes.
 
 ## If something is missing
 
 ```powershell
-agstat doctor
+taskmux doctor
 ```
 
 It shows for each agent whether it is installed, connected and when it last reported, and says what to do about problems.
 
 ## Other agents
 
-An agent that `agstat` cannot ask is still listed under UNKNOWN when it runs in a psmux pane. You can go to it, show it in the dock and hide it.
+An agent that `taskmux` cannot ask is still listed under UNKNOWN when it runs in a psmux pane. You can go to it, show it in the dock and hide it.
 
 | Status | Means |
 |---|---|
-| `not connected` | `agstat setup` can connect this agent |
+| `not connected` | `taskmux setup` can connect this agent |
 | `no report yet` | It is connected but has sent nothing. Codex reports from its first prompt; otherwise restart the agent |
-| `status unknown` | `agstat` has no way to ask this agent yet |
+| `status unknown` | `taskmux` has no way to ask this agent yet |
 
 Recognised: Aider, Amp, Antigravity, Auggie, Cline, CodeBuddy, Continue, Copilot, Crush, Cursor, Droid, Gemini, Goose, Grok, iFlow, Kilo, Kimi, Kiro, Letta, Mastra Code, oh-my-pi, pi, Qoder, Qwen Code and Vibe. Not found: agents inside WSL or on another machine, and agents outside psmux.
 
 ## What is stored
 
-Agents send their status, session ID, title, folder and process ID to files in `~/.agstat`. For Codex, also the path of its own session file. Prompts, commands and output are never stored. The last problem with a report is in `~/.agstat/last-report-error.txt`; `agstat doctor` shows it.
+Agents send their status, session ID, title, folder and process ID to files in `~/.taskmux`. For Codex, also the path of its own session file. Prompts, commands and output are never stored. The last problem with a report is in `~/.taskmux/last-report-error.txt`; `taskmux doctor` shows it.
 
 ## Settings
 
-Hide rules, the idle cutoff (12 hours by default) and colours are in `~/.agstat.json`. Sessions that are working or need you are never hidden by age.
+Hide rules, the idle cutoff (12 hours by default) and colours are in `~/.taskmux.json`. Sessions that are working or need you are never hidden by age.
 
 ```json
 {

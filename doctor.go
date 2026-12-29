@@ -60,9 +60,9 @@ func (c checkup) advice() string {
 		if c.status != notConnected {
 			return c.agent + ": " + c.status
 		}
-		return c.agent + " is not connected; run: agstat setup " + c.agent
+		return c.agent + " is not connected; run: taskmux setup " + c.agent
 	case !c.installed && c.connected():
-		return c.agent + " is connected, but " + c.program + " is not on PATH; to disconnect it, run: agstat setup --remove " + c.agent
+		return c.agent + " is connected, but " + c.program + " is not on PATH; to disconnect it, run: taskmux setup --remove " + c.agent
 	case !c.connected():
 		return ""
 	case !c.current():

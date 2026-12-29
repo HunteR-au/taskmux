@@ -123,7 +123,7 @@ func consoleHost(pid uint32) uint32 {
 
 // lockReports makes hooks that run at the same moment take turns.
 func lockReports() (unlock func()) {
-	name, _ := windows.UTF16PtrFromString(`Local\agstat-report`)
+	name, _ := windows.UTF16PtrFromString(`Local\taskmux-report`)
 	runtime.LockOSThread() // a mutex belongs to a thread
 	h, _ := windows.CreateMutex(nil, false, name)
 	if h != 0 {

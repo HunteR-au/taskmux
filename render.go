@@ -175,7 +175,7 @@ func hiddenText(l Listing) string {
 	return text
 }
 
-// renderList is the one-shot output of `agstat`.
+// renderList is the one-shot output of `taskmux`.
 func renderList(l Listing, width int, all bool, now time.Time) string {
 	width = min(width, maxWidth)
 	var lines []string
@@ -198,7 +198,7 @@ func renderList(l Listing, width int, all bool, now time.Time) string {
 		lines = append(lines, "", ansi.Truncate(hint, width, "…"))
 	}
 	if h := hiddenText(l); h != "" && !all {
-		lines = append(lines, "", h+lipgloss.NewStyle().Foreground(colDim).Render(" - agstat --all"))
+		lines = append(lines, "", h+lipgloss.NewStyle().Foreground(colDim).Render(" - taskmux --all"))
 	}
 	return strings.Join(lines, "\n")
 }

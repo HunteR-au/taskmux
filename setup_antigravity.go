@@ -12,7 +12,7 @@ import (
 
 // Antigravity's hooks file has a named set of hooks for each program that
 // adds some. Ours is all in one set, so there is no need to look at others.
-const antigravitySet = "agstat"
+const antigravitySet = "taskmux"
 
 func antigravityHooks(exe string) map[string]any {
 	run := func(event string) hookCommand {
@@ -152,7 +152,7 @@ func antigravityStatus() string {
 	if exe, err := os.Executable(); err == nil {
 		exe, _ = plainExe(exe)
 		if _, changed, _ := addAntigravity(b, exe); changed {
-			return connectedElsewhere + "; run: agstat setup antigravity"
+			return connectedElsewhere + "; run: taskmux setup antigravity"
 		}
 	}
 	return "connected"

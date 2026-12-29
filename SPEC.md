@@ -1,6 +1,6 @@
 # taskmux: agent status for psmux
 
-The project is called taskmux and its command `agstat`. 2026-12-29. All steps of the build order are done.
+2026-12-29. All steps of the build order are done.
 
 ## Goal
 
@@ -14,23 +14,23 @@ It is used in three ways: a quick printed table, a **watch window** on the side,
 
 | Command | Does |
 |---|---|
-| `agstat` | Print the grouped table once, with hide rules applied |
-| `agstat ui` | Full-screen keyboard interface (the watch window) |
-| `agstat dock [left\|right\|top\|bottom]` | List on one edge, chosen agent in the rest. Default `left` |
-| `agstat pick` | Same list, but closes after you choose. Made for a psmux popup key |
-| `agstat --all` | Include hidden sessions, with the reason |
-| `agstat --agent opencode,codex` | Only these agents |
-| `agstat --older-than 2h` | Override the age cutoff for this run (`0` turns it off) |
-| `agstat --psmux` | Only sessions located in a psmux pane |
-| `agstat --json` | Same rows as JSON |
-| `agstat hide <target>` | Hide one session, by name or session ID |
-| `agstat hide --name <glob>` / `--cwd <path>` / `--agent <name>` | Hide everything matching, including future sessions |
-| `agstat rules` / `agstat unhide <rule number>` | List or remove hide rules |
-| `agstat go <target>` | Switch psmux to that pane, by name or session ID |
-| `agstat go --next` | Switch to the agent that has waited longest. Made for a psmux key |
-| `agstat setup [agent]` / `setup --remove [agent]` | Connect or disconnect agents |
-| `agstat doctor` | Per agent: installed, connected, last report received. Also psmux, the settings, and what to do about problems |
-| `agstat report ...` | Internal. Called by agent hooks, not by people |
+| `taskmux` | Print the grouped table once, with hide rules applied |
+| `taskmux ui` | Full-screen keyboard interface (the watch window) |
+| `taskmux dock [left\|right\|top\|bottom]` | List on one edge, chosen agent in the rest. Default `left` |
+| `taskmux pick` | Same list, but closes after you choose. Made for a psmux popup key |
+| `taskmux --all` | Include hidden sessions, with the reason |
+| `taskmux --agent opencode,codex` | Only these agents |
+| `taskmux --older-than 2h` | Override the age cutoff for this run (`0` turns it off) |
+| `taskmux --psmux` | Only sessions located in a psmux pane |
+| `taskmux --json` | Same rows as JSON |
+| `taskmux hide <target>` | Hide one session, by name or session ID |
+| `taskmux hide --name <glob>` / `--cwd <path>` / `--agent <name>` | Hide everything matching, including future sessions |
+| `taskmux rules` / `taskmux unhide <rule number>` | List or remove hide rules |
+| `taskmux go <target>` | Switch psmux to that pane, by name or session ID |
+| `taskmux go --next` | Switch to the agent that has waited longest. Made for a psmux key |
+| `taskmux setup [agent]` / `setup --remove [agent]` | Connect or disconnect agents |
+| `taskmux doctor` | Per agent: installed, connected, last report received. Also psmux, the settings, and what to do about problems |
+| `taskmux report ...` | Internal. Called by agent hooks, not by people |
 
 ## Output
 
@@ -74,7 +74,7 @@ Rows are grouped by status under coloured headers with counts, like the referenc
 
 - Colour is never the only signal: each status also has its own symbol and word.
 - Truecolor with a 16-colour fallback. Honour `NO_COLOR`, and print plain text when output is piped.
-- Colours can be changed under `colors` in `~/.agstat.json`. A name or colour that is not known is an error, not ignored.
+- Colours can be changed under `colors` in `~/.taskmux.json`. A name or colour that is not known is an error, not ignored.
 
 ### Fitting the space
 
@@ -108,7 +108,7 @@ Drop columns in this order as width shrinks: pane, folder, reason, agent (shorte
 
 ### 1. Watch window
 
-`agstat ui` in its own terminal, inside or outside psmux. `Enter` switches your **main** psmux window to that agent's session, window and pane.
+`taskmux ui` in its own terminal, inside or outside psmux. `Enter` switches your **main** psmux window to that agent's session, window and pane.
 
 - It controls the most recently used psmux window, never its own. The footer names it, and `t` changes it.
 - If psmux has no window open, `Enter` behaves like `o`.
@@ -118,7 +118,7 @@ Checked on 3.4.0: switching another window's client from outside works with `sel
 
 ### 2. Dock
 
-`agstat dock` opens a small private psmux server with two panes: the list, and a normal psmux client attached to your real sessions. Choosing an agent switches that client. Agents are never moved.
+`taskmux dock` opens a small private psmux server with two panes: the list, and a normal psmux client attached to your real sessions. Choosing an agent switches that client. Agents are never moved.
 
 ```
 ┌ list ────────┬ chosen agent ───────────────────┐
@@ -154,11 +154,11 @@ What psmux 3.4.0 needs special care for:
 For people who want neither layout, add to the psmux config:
 
 ```tmux
-bind-key g display-popup -E -w 80% -h 60% "& 'C:/path/to/agstat.exe' pick"
-bind-key G run-shell "& 'C:/path/to/agstat.exe' go --next"
+bind-key g display-popup -E -w 80% -h 60% "& 'C:/path/to/taskmux.exe' pick"
+bind-key G run-shell "& 'C:/path/to/taskmux.exe' go --next"
 ```
 
-`agstat setup psmux` adds these, unless you already use those keys. A popup knows its session but not its server, so `pick` finds that through the process that started it. It cannot switch to an agent on another psmux server, and says so. Avoid popup titles and borders: psmux-agent-hatch reports that they make 3.4.0 ignore the command.
+`taskmux setup psmux` adds these, unless you already use those keys. A popup knows its session but not its server, so `pick` finds that through the process that started it. It cannot switch to an agent on another psmux server, and says so. Avoid popup titles and borders: psmux-agent-hatch reports that they make 3.4.0 ignore the command.
 
 ## How status is collected
 
@@ -167,7 +167,7 @@ Every source produces the same record: agent, session ID, status, reason, name, 
 Sources, most reliable first:
 
 1. **Native:** the agent has a supported way to list its sessions. Claude Code only.
-2. **Reported:** a hook or plugin in the agent runs `agstat report`, which writes one small file per agent process under `~/.agstat/sessions`. (Not `%LOCALAPPDATA%`: Windows gives programs started by some packaged apps a private copy of it.)
+2. **Reported:** a hook or plugin in the agent runs `taskmux report`, which writes one small file per agent process under `~/.taskmux/sessions`. (Not `%LOCALAPPDATA%`: Windows gives programs started by some packaged apps a private copy of it.)
 3. **Screen:** read the bottom of the pane with `psmux capture-pane` and match known prompts. Used only where hooks can't report something. Rows from this source are marked `~`, because a UI change can break it. See "Screen checks".
 4. **Process only:** a known agent program is running in a pane. Shown as `?`. See below.
 
@@ -212,7 +212,7 @@ The extension asks `ctx.isIdle()` three times a second instead of following even
 
 ### Antigravity and Cursor
 
-- Antigravity's hooks go in `~/.gemini/config/hooks.json`, as a set named `agstat`, and Cursor's in `~/.cursor/hooks.json`. Both want JSON as an answer. `{}` means no opinion.
+- Antigravity's hooks go in `~/.gemini/config/hooks.json`, as a set named `taskmux`, and Cursor's in `~/.cursor/hooks.json`. Both want JSON as an answer. `{}` means no opinion.
 - For Antigravity's `PreToolUse` the answer is `{"decision":"allow"}`, which still leaves its normal permission checks in place. Older versions refuse the tool when the answer has no decision. The hook is only for `ask_question`, which runs nothing.
 - Antigravity can run sessions in a shared server. Its hooks then do not run inside the pane, and their reports are ignored. This is off by default.
 - The same Antigravity hooks may run in its desktop app. Reports that do not come from the terminal program are ignored.
@@ -233,7 +233,7 @@ The extension asks `ctx.isIdle()` three times a second instead of following even
 
 ## Session to pane
 
-`TMUX_PANE`, `PSMUX_SESSION` and `TMUX` are set inside psmux panes (checked on 3.4.0). `agstat report` inherits them, so a report carries its own location. `TMUX` also contains the `-L` server name, so agents on separate psmux servers can be located too.
+`TMUX_PANE`, `PSMUX_SESSION` and `TMUX` are set inside psmux panes (checked on 3.4.0). `taskmux report` inherits them, so a report carries its own location. `TMUX` also contains the `-L` server name, so agents on separate psmux servers can be located too.
 
 Windows can also say which console host a process is attached to, and every pane has its own. That comes first for all agents. Parent processes alone are not enough: Git Bash starts npm launchers through a process that then exits, which breaks the chain.
 
@@ -249,13 +249,13 @@ A session is hidden if any of these match:
 4. Its agent is hidden.
 5. It is **idle** and has been for longer than the cutoff (default 12h).
 
-The age cutoff never hides `waiting`, `busy` or `?`. Rules 1-4 hide any status. Rules live in one hand-editable file, `~/.agstat.json`. Hiding never touches the session itself.
+The age cutoff never hides `waiting`, `busy` or `?`. Rules 1-4 hide any status. Rules live in one hand-editable file, `~/.taskmux.json`. Hiding never touches the session itself.
 
 ## Rules for `setup` and `report`
 
 These touch other tools' config and run inside every agent, so they must be conservative.
 
-- `setup` shows the exact change to each config file and asks before writing. It keeps a copy of the original in `~/.agstat/setup`, keeps existing entries, and `--remove` takes out only its own entries.
+- `setup` shows the exact change to each config file and asks before writing. It keeps a copy of the original in `~/.taskmux/setup`, keeps existing entries, and `--remove` takes out only its own entries.
 - `report` never approves, denies or changes anything an agent does. It exits 0 even on failure, finishes fast, and prints only what that agent's hook format requires.
 - Store status, IDs, folder and a short reason. Never store prompts, commands or tool output, although hooks receive them.
 - Treat every hook field as untrusted: validate session IDs before using them in filenames, and strip control characters before printing.
@@ -265,11 +265,11 @@ These touch other tools' config and run inside every agent, so they must be cons
 
 - **Agent crashes:** its last report stays behind. Record the agent's PID and start time, and drop the row once that process is gone.
 - **Prompt approved, long command running:** hooks report nothing until the tool finishes, so the row can say `waiting` too long. The screen check corrects this.
-- **Agent running but never reported:** show `?` and "not connected", and point to `agstat setup`. If it is connected, say "no report yet"; if there is nothing to set up, "status unknown".
+- **Agent running but never reported:** show `?` and "not connected", and point to `taskmux setup`. If it is connected, say "no report yet"; if there is nothing to set up, "status unknown".
 - **One source fails:** still show the others, with a warning line. Never let a failure look like "nothing running".
 - **psmux not running:** show sessions with `-` as the pane.
 - **Pane gone when you choose it:** say so, refresh, and leave the other window where it was.
-- **Terminal closed or `agstat` crashes:** always restore the normal screen.
+- **Terminal closed or `taskmux` crashes:** always restore the normal screen.
 - **Last-change time missing:** show `-` as the time and skip the age cutoff.
 
 ## Implementation
@@ -278,7 +278,7 @@ Go, single `.exe`, with Bubble Tea and Lip Gloss for the interface and colour. G
 
 Report files are read twice a second, so those agents update almost at once. `claude agents --json` takes about 0.8s, so poll it every 3 seconds in the background and never block the keyboard on it.
 
-One small adapter per agent, plus a plugin file each for OpenCode and pi. The other agents run `agstat report <agent> <event>` as a hook.
+One small adapter per agent, plus a plugin file each for OpenCode and pi. The other agents run `taskmux report <agent> <event>` as a hook.
 
 agent-manager (Apache-2.0) has screen rules for 14 agents and psmux-agent-hatch (MIT) has working Codex and Antigravity hooks. Both are useful references; keep their licence notices if code is copied.
 

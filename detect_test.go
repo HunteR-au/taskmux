@@ -25,7 +25,7 @@ func TestAgentOf(t *testing.T) {
 		// Not agents.
 		`node.exe|server.js|C:\n\node_modules\@google\gemini-cli\bundle\gemini.js`: "",
 		`node.exe|C:\n\node_modules\@google\gemini-cli-core\x.js`:                  "",
-		`node.exe`: "", `node.exe|-e|1`: "", `python.exe|-m|http.server`: "", `bash.exe`: "", `agent.exe`: "", `agstat.exe`: "",
+		`node.exe`: "", `node.exe|-e|1`: "", `python.exe|-m|http.server`: "", `bash.exe`: "", `agent.exe`: "", `taskmux.exe`: "",
 		// Agents that serve other programs.
 		`codex.exe|-c|a=b|app-server|--listen|unix://`: "", `opencode.exe|serve`: "", `claude.exe|mcp|serve`: "",
 		`opencode.exe|--print-logs|serve`: "", `claude.exe|fix the web page`: "claude",
@@ -116,7 +116,7 @@ func TestFoundRowsGiveWay(t *testing.T) {
 	f := &Session{Agent: "codex", ID: "pid-1-1", PID: self, Status: Unknown, found: true, Reason: notConnected, Pane: &Pane{PID: 1}}
 	m := newModel(t)
 	m.applySnapshot(Snapshot{found: []*Session{f}, Sessions: []*Session{f}})
-	if got := m.current(); got != f || !strings.Contains(m.render(), "agstat setup codex") {
+	if got := m.current(); got != f || !strings.Contains(m.render(), "taskmux setup codex") {
 		t.Fatalf("the row should show how to connect:\n%s", m.render())
 	}
 	m.Update(reportedMsg{{Agent: "codex", ID: "real", PID: self, Status: Working}})
@@ -145,7 +145,7 @@ func TestExplain(t *testing.T) {
 	if cx.StatusText() != "not connected" || goose.StatusText() != "status unknown" || setupHint(goose) != "" || setupHint(goose, cx) == "" {
 		t.Errorf("%q %q", cx.StatusText(), goose.StatusText())
 	}
-	f, _ := codexFile(`C:\a\agstat.exe`)
+	f, _ := codexFile(`C:\a\taskmux.exe`)
 	b, _, err := f.add(nil)
 	if err != nil {
 		t.Fatal(err)

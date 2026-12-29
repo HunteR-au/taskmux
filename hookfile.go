@@ -38,14 +38,14 @@ func plainExe(exe string) (string, error) {
 		}
 	}
 	if !plainPath.MatchString(exe) || !ourExe.MatchString(exe) {
-		return "", fmt.Errorf("a hook cannot run %s; move agstat.exe to a folder without spaces or special characters", exe)
+		return "", fmt.Errorf("a hook cannot run %s; move taskmux.exe to a folder without spaces or special characters", exe)
 	}
 	return exe, nil
 }
 
 var (
-	ourExe     = regexp.MustCompile(`(?i)(^|[\\/])agstat[^\\/]*\.exe$`)
-	ourCommand = regexp.MustCompile(`(?i)(^|[\\/])agstat[^\\/ ]*\.exe report ([a-z]+)( [A-Za-z]+)?$`)
+	ourExe     = regexp.MustCompile(`(?i)(^|[\\/])taskmux[^\\/]*\.exe$`)
+	ourCommand = regexp.MustCompile(`(?i)(^|[\\/])taskmux[^\\/ ]*\.exe report ([a-z]+)( [A-Za-z]+)?$`)
 )
 
 func (f hookFile) ours(command string) bool {
@@ -242,7 +242,7 @@ func (f hookFile) remove(src []byte) ([]byte, bool, error) {
 func (f hookFile) edit(path string) configEdit {
 	return configEdit{
 		agent: f.agent, path: path,
-		what: fmt.Sprintf("%d hooks that run agstat report %s", len(f.entries), f.agent),
+		what: fmt.Sprintf("%d hooks that run taskmux report %s", len(f.entries), f.agent),
 		add:  f.add, remove: f.remove,
 	}
 }
@@ -258,7 +258,7 @@ func hookStatus(describe func(exe string) (hookFile, error), where func() (strin
 	if err != nil {
 		return err.Error()
 	}
-	f, _ := describe(exe) // where agstat.exe can't be run from, ours are never up to date
+	f, _ := describe(exe) // where taskmux.exe can't be run from, ours are never up to date
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return notConnected
@@ -271,7 +271,7 @@ func hookStatus(describe func(exe string) (hookFile, error), where func() (strin
 		return notConnected
 	}
 	if !f.upToDate(events) {
-		return connectedElsewhere + "; run: agstat setup " + f.agent
+		return connectedElsewhere + "; run: taskmux setup " + f.agent
 	}
 	return "connected"
 }

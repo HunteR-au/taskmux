@@ -238,7 +238,7 @@ const (
 	notConnected = "not connected"
 	noReport     = "no report yet"
 
-	connectedElsewhere = "connected to another agstat.exe or an older version"
+	connectedElsewhere = "connected to another taskmux.exe or an older version"
 )
 
 // explain says why the status of the found agents is unknown.
@@ -263,7 +263,7 @@ func explain(found []*Session) {
 func setupHint(sessions ...*Session) string {
 	for _, s := range sessions {
 		if s != nil && s.Status == Unknown && s.Reason == notConnected {
-			return "to see what " + s.Agent + " is doing: agstat setup " + s.Agent
+			return "to see what " + s.Agent + " is doing: taskmux setup " + s.Agent
 		}
 	}
 	return ""

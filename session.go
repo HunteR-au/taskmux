@@ -39,7 +39,7 @@ type Session struct {
 	Pane   *Pane
 
 	paneRef  string   // "session:@window.%pane", as Claude Code reports it
-	reported *paneRef // the same, from `agstat report`
+	reported *paneRef // the same, from `taskmux report`
 	shared   bool     // PID is a server for several windows, which can be in other panes
 	prompted int64    // when it was last given a prompt, in ns; Codex only
 	found    bool     // only its process is known

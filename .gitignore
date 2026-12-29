@@ -1,4 +1,4 @@
-# Built with: go build -o agstat.exe .
+# Built with: go build -o taskmux.exe .
 *.exe
 *.exe~
 *.exe.old*

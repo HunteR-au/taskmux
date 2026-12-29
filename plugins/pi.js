@@ -1,6 +1,6 @@
-// Written by `agstat setup pi`. Remove with `agstat setup --remove pi`.
+// Written by `taskmux setup pi`. Remove with `taskmux setup --remove pi`.
 //
-// Tells agstat whether pi is working, idle or waiting for you. It only reads
+// Tells taskmux whether pi is working, idle or waiting for you. It only reads
 // pi's state: it never answers a prompt, and sends no prompts, commands or
 // output.
 //@reporter
@@ -27,9 +27,9 @@ export default function (pi) {
     ctx = c
     // pi loads this file again for every session, but there is one reporter,
     // so that an old session's last report cannot overtake the new one's.
-    globalThis.agstatReporter ??= reporter("pi")
+    globalThis.taskmuxReporter ??= reporter("pi")
     watching?.stop()
-    watching = watch(globalThis.agstatReporter, read)
+    watching = watch(globalThis.taskmuxReporter, read)
   })
   pi.on("agent_start", () => watching?.check())
 
@@ -47,6 +47,6 @@ export default function (pi) {
     if (!watching) return
     watching.stop()
     watching = ctx = undefined
-    if (!event.reason || event.reason === "quit") globalThis.agstatReporter.end()
+    if (!event.reason || event.reason === "quit") globalThis.taskmuxReporter.end()
   })
 }

@@ -1,4 +1,4 @@
-module agstat
+module taskmux
 
 go 1.26.1
 
