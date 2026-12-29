@@ -41,10 +41,12 @@ Run it in a terminal of its own, outside psmux. The list stays on one edge and t
 |---|---|
 | `Enter` or `1`-`9` | Go to that agent |
 | `Right` | Show it, but stay in the list |
-| `Alt+a` | Back to the list, from anywhere. The only key the dock takes from your agents |
+| `Alt+a` | From the agent: go to the list, and show it if it is hidden. From the list: hide it, so that the agent fills the window. The only key the dock takes from your agents |
 | `e` or `Alt+Shift+arrow` | Move the list to another edge |
 | `+` `-` or drag the border | Resize the list |
 | `q` | Close the dock |
+
+While the list is hidden, nothing tells you that another agent needs you.
 
 Edge and size are remembered. If a session is also open in another window, psmux makes both the size of the one used last.
 

@@ -130,7 +130,7 @@ Checked on 3.4.0: switching another window's client from outside works with `sel
 ```
 
 - `Enter` shows the agent and moves the keyboard to it. `Right` shows it but stays in the list.
-- One key returns to the list from anywhere, default `Alt+a`. It is the only key the dock takes from your agents.
+- `Alt+a` goes from the agent to the list. In the list it hides the list, so that the agent fills the window, and the next `Alt+a` shows it again. It is the only key the dock takes from your agents.
 - The private server has no prefix key and no status bar, and ignores your psmux config, so your normal prefix goes to the real session.
 - `Alt+Shift+arrow` moves the dock to another edge, and `e` to the next one. These work in the list only. `+`, `-` and dragging the border resize it. Edge and size are remembered.
 - Closing the dock does not affect any agent.
@@ -144,6 +144,7 @@ What psmux 3.4.0 needs special care for:
 - It ignores `split-window -b`, so the panes are swapped instead.
 - `resize-pane -x 40` sets a weight, not 40 columns. The dock sets two weights that add up to a known total.
 - `select-layout` can move the keyboard to the other pane.
+- Hiding the list is a zoom of the other pane. `resize-pane -Z` does not move the keyboard, so that goes first. Selecting the list ends the zoom, and its size comes back.
 - It drops empty arguments after `--`.
 
 **Do not build this by moving panes.** In tests on 3.4.0, moving a pane with `join-pane` out of a session that was open in a window reported success, but the pane's process was gone afterwards (2 of 2). It survived when the session was not open (2 of 2). Losing a running agent is not acceptable.

@@ -23,7 +23,7 @@ import (
 const (
 	dockPrefix  = "agstat-dock-"
 	dockSession = "dock"
-	dockKey     = "M-a" // Alt+a: back to the list. The only key we take.
+	dockKey     = "M-a" // Alt+a: shows or hides the list. The only key we take.
 )
 
 var dockEdges = []string{"left", "top", "right", "bottom"}
@@ -123,9 +123,6 @@ func runDockList(args []string) error {
 	}
 	d := &dock{server: server, list: list, exe: exe, conf: cfg.Dock.withDefaults()}
 	ctx := context.Background()
-	if _, err := psmux(ctx, server, "bind-key", "-n", dockKey, "select-pane", "-t", list); err != nil {
-		return err
-	}
 	err = (&model{cfg: cfg, filter: f, older: older, dock: d}).run()
 	_, _ = psmux(ctx, server, "kill-server") // closes the other pane too
 	return err
@@ -176,25 +173,26 @@ type dockPane struct {
 	left, top  int
 	cols, rows int
 	active     bool // has the keyboard
+	zoomed     bool // one pane fills the window: the list is hidden
 }
 
-const dockFormat = "#{pane_id}|#{pane_pid}|#{window_width}|#{window_height}|#{pane_left}|#{pane_top}|#{pane_width}|#{pane_height}|#{pane_active}"
+const dockFormat = "#{pane_id}|#{pane_pid}|#{window_width}|#{window_height}|#{pane_left}|#{pane_top}|#{pane_width}|#{pane_height}|#{pane_active}|#{window_zoomed_flag}"
 
 func parseDockPanes(out string) []dockPane {
 	var panes []dockPane
 	for _, line := range strings.Fields(out) {
 		f := strings.Split(line, "|")
-		if len(f) != 9 {
+		if len(f) != 10 {
 			continue
 		}
-		n := make([]int, 8)
+		n := make([]int, 9)
 		ok := true
 		for i := range n {
 			v, err := strconv.Atoi(f[i+1])
 			n[i], ok = v, ok && err == nil
 		}
 		if ok {
-			panes = append(panes, dockPane{f[0], uint32(n[0]), [2]int{n[1], n[2]}, n[3], n[4], n[5], n[6], n[7] == 1})
+			panes = append(panes, dockPane{f[0], uint32(n[0]), [2]int{n[1], n[2]}, n[3], n[4], n[5], n[6], n[7] == 1, n[8] == 1})
 		}
 	}
 	return panes
@@ -318,6 +316,16 @@ func (d *dock) arrange(ctx context.Context) error {
 	return nil
 }
 
+// keyArgs makes the key go from the agent to the list, and from the list to
+// the agent with the list hidden. Going to a hidden pane shows it again.
+func keyArgs(list, view string) []string {
+	return []string{
+		"bind-key", "-n", dockKey, "if-shell", "-F", "#{==:#{pane_id}," + list + "}",
+		"select-pane -t " + view + " ; resize-pane -Z -t " + view,
+		"select-pane -t " + list,
+	}
+}
+
 // settle runs when our pane has changed size. After a change of the terminal
 // the list gets its size back; otherwise you dragged the border, and the new
 // size is kept.
@@ -325,7 +333,7 @@ func (d *dock) settle(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	list, view, err := d.panes(ctx)
-	if err != nil || view == nil {
+	if err != nil || view == nil || list.zoomed {
 		return err
 	}
 	if list.window != d.window {
@@ -450,6 +458,7 @@ func (d *dock) open(ctx context.Context, server, session string, old *dockPane) 
 	if err := d.arrange(ctx); err != nil {
 		return nil, err
 	}
+	bound := false
 	for range 50 {
 		_, view, err := d.panes(ctx)
 		if err != nil {
@@ -457,6 +466,12 @@ func (d *dock) open(ctx context.Context, server, session string, old *dockPane) 
 		}
 		if view == nil {
 			break
+		}
+		if !bound { // every view is a new pane
+			if _, err := psmux(ctx, d.server, keyArgs(d.list, view.id)...); err != nil {
+				return nil, err
+			}
+			bound = true
 		}
 		if _, ok := viewClient(ctx, server, view.pid); ok {
 			return view, nil

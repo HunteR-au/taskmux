@@ -44,8 +44,8 @@ func TestDockSizes(t *testing.T) {
 }
 
 func TestParseDockPanes(t *testing.T) {
-	got := parseDockPanes("%1|10|150|39|0|0|40|39|1\r\n%5|11|150|39|41|0|109|39|0\nrubbish\n")
-	if len(got) != 2 || !got[0].active || got[1].active || got[1].id != "%5" || got[1].pid != 11 || got[1].left != 41 || got[1].size("left") != 109 || got[1].size("top") != 39 {
+	got := parseDockPanes("%1|10|150|39|0|0|40|39|1|0\r\n%5|11|150|39|41|0|109|39|0|1\nrubbish\n")
+	if len(got) != 2 || !got[0].active || got[1].active || got[0].zoomed || !got[1].zoomed || got[1].id != "%5" || got[1].pid != 11 || got[1].left != 41 || got[1].size("left") != 109 || got[1].size("top") != 39 {
 		t.Errorf("got %+v", got)
 	}
 }

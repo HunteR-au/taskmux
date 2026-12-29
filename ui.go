@@ -656,7 +656,7 @@ func (m *model) click(ms tea.Mouse) tea.Cmd {
 
 const dockHelp = `Enter      go to it
 Right      show, stay here
-Alt+a      back to the list
+Alt+a      hide or show the list
 1-9        go to that row
 n          go to longest waiting
 Tab        next group
@@ -787,7 +787,7 @@ func (m *model) statusLine() string {
 // clientText names the psmux window that Enter would switch.
 func (m *model) clientText() string {
 	if m.dock != nil {
-		return "Alt+a comes back here"
+		return "Alt+a hides or shows this list"
 	}
 	if len(m.snap.Clients) == 0 {
 		return "no psmux window open: Enter opens here"
