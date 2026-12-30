@@ -487,3 +487,47 @@ func TestBranchNamesThatAShellWouldRun(t *testing.T) {
 		t.Errorf("no command uses the name: %v", err)
 	}
 }
+
+func TestFailedNewPutsSettingsBack(t *testing.T) {
+	main, _ := testkit.TestRepo(t)
+	ctx := context.Background()
+	testkit.GitDo(t, main, "branch", "plain")
+	testkit.GitDo(t, main, "branch", "used")
+	testkit.GitDo(t, main, "config", SessionConfig("used"), ":before")
+	gitExe, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(gitExe)) // so psmux is not found
+	for branch, want := range map[string]string{"plain": "", "used": "branch.used.taskmuxsession :before"} {
+		w := mustPrepare(t, &config.Config{}, main, branch, "", false)
+		w.Session = "new"
+		w.PlanPanes(nil)
+		if _, err := w.Make(ctx); err == nil || strings.Contains(err.Error(), "undoing") {
+			t.Fatalf("%s: err = %v", branch, err)
+		}
+		out, _ := git.Run(ctx, main, "config", "--get-regexp", `^branch\.`+branch+`\.`)
+		if got := strings.TrimSpace(out); got != want {
+			t.Errorf("%s: settings left behind: %q, want %q", branch, got, want)
+		}
+	}
+}
+
+func TestWithChangesAndWorktreesInsideTheRepo(t *testing.T) {
+	main, _ := testkit.TestRepo(t)
+	testkit.Put(t, filepath.Join(main, "a.txt"), "changed\n")
+	cfg := &config.Config{Worktrees: "{main}/wt"}
+	if _, err := prepared(t, cfg, main, "x", "", true); err == nil || !strings.Contains(err.Error(), "let git ignore that folder first") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := prepared(t, cfg, main, "x", "", false); err != nil {
+		t.Errorf("without --with-changes: %v", err)
+	}
+	testkit.Put(t, filepath.Join(main, ".gitignore"), "*.log\nwt/\n")
+	testkit.GitDo(t, main, "commit", "-qm", "ignore the worktrees", ".gitignore")
+	w := mustPrepare(t, cfg, main, "x", "", true)
+	makeFiles(t, w)
+	if read(t, w.Root, "a.txt") != "changed\n" || testkit.GitDo(t, main, "status", "--porcelain") != "" {
+		t.Error("the changes did not move")
+	}
+}

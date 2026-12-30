@@ -534,3 +534,78 @@ func TestAgentElsewhereInTheSessionBlocks(t *testing.T) {
 		t.Errorf("drop asks instead: %v", err)
 	}
 }
+
+func TestLooksAgainBeforeRemoving(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, tree := testkit.TestRepo(t)
+	p := &psmux.Pane{Session: "s", Path: tree}
+	agent := &session.Session{Agent: "claude", ID: "a", Status: session.Idle, Pane: p, Cwd: tree}
+	quiet := discover.Snapshot{Sessions: []*session.Session{agent}, Panes: []*psmux.Pane{p}}
+	w := looked(t, tree, quiet)
+	if _, err := w.again(ctx, quiet); err != nil {
+		t.Fatalf("nothing changed: %v", err)
+	}
+	// While you were answering, the agent got a new prompt.
+	busy := *agent
+	busy.Status = session.Working
+	if _, err := w.again(ctx, discover.Snapshot{Sessions: []*session.Session{&busy}, Panes: []*psmux.Pane{p}}); err == nil || !strings.Contains(err.Error(), "is not done") {
+		t.Errorf("a busy agent: %v", err)
+	}
+	testkit.Put(t, filepath.Join(tree, "new.txt"), "x\n")
+	if _, err := w.again(ctx, quiet); err == nil || !strings.Contains(err.Error(), "something changed") {
+		t.Errorf("a new file: %v", err)
+	}
+}
+
+func TestInnerRepoIsNeverRemoved(t *testing.T) {
+	t.Parallel()
+	_, tree := testkit.TestRepo(t)
+	inner := filepath.Join(tree, "inner")
+	testkit.Put(t, filepath.Join(inner, "f.txt"), "x\n")
+	testkit.GitDo(t, inner, "init", "-q")
+	testkit.GitDo(t, inner, "add", ".")
+	testkit.GitDo(t, inner, "commit", "-qm", "work that is pushed nowhere")
+	testkit.GitDo(t, tree, "add", "inner")
+	testkit.GitDo(t, tree, "commit", "-qm", "a link to it")
+	if _, err := Inspect(context.Background(), discover.Snapshot{}, git.Open(tree)); err == nil || !strings.Contains(err.Error(), "a git repo of its own in it (inner)") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestFilesGitWasToldToSkipCount(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, tree := testkit.TestRepo(t)
+	testkit.GitDo(t, tree, "update-index", "--skip-worktree", "a.txt")
+	testkit.GitDo(t, tree, "update-index", "--assume-unchanged", "web/b.txt")
+	if files, err := changedFiles(ctx, tree); err != nil || len(files) != 0 {
+		t.Fatalf("not edited yet: %q, %v", files, err)
+	}
+	testkit.Put(t, filepath.Join(tree, "a.txt"), "edited\n")
+	testkit.Put(t, filepath.Join(tree, "web", "b.txt"), "edited\n")
+	files, err := changedFiles(ctx, tree)
+	if err != nil || !slices.Equal(files, []string{" M a.txt", " M web/b.txt"}) {
+		t.Errorf("files = %q, err = %v", files, err)
+	}
+	if w := looked(t, tree, discover.Snapshot{}); len(w.files) != 2 {
+		t.Errorf("finish would not see them: %q", w.files)
+	}
+}
+
+func TestHelperWaitsWhenTheStartTimeIsUnknown(t *testing.T) {
+	gone := exec.Command("cmd", "/c", "exit")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (CleanupJob{Wait: uint32(gone.Process.Pid)}).waitForParent(); err != nil {
+		t.Errorf("a process that has ended: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- CleanupJob{Wait: uint32(os.Getpid())}.waitForParent() }()
+	select {
+	case err := <-done:
+		t.Errorf("did not wait for a process that is running: %v", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+}

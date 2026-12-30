@@ -26,6 +26,11 @@ func DataDir() (string, error) {
 
 // WriteFile replaces a file in one step, so that readers never see half of it.
 func WriteFile(path string, b []byte) error {
+	// A file that is a link, into a dotfiles repo for example, stays one:
+	// what it points to is replaced.
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".taskmux-*.tmp")
 	if err != nil {
 		return err

@@ -78,3 +78,29 @@ func TestScreenIsNotedUntilTheNextReport(t *testing.T) {
 	}
 	_ = os.Remove(files[0])
 }
+
+func TestScreenNoteDoesNotReplaceASecondQuestion(t *testing.T) {
+	dir := testkit.TestData(t)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	ask := func(at int64) {
+		t.Helper()
+		in := strings.NewReader(`{"session_id":"a","hook_event_name":"PermissionRequest"}`)
+		if err := report.SaveCodex(in, uint32(os.Getpid()), at, false, testkit.T0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask(1)
+	files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json"))
+	seen, err := report.ReadRecord(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask(2) // the first was answered, and the next one came
+	if discover.NoteScreen(files[0], seen, "working", "", testkit.T0.Add(time.Minute)) {
+		t.Error("what was seen before the second question replaced it")
+	}
+	if s := report.CollectReported()[0]; s.Status != session.NeedsYou || s.Seen {
+		t.Errorf("status %v, seen %v", s.Status, s.Seen)
+	}
+	_ = os.Remove(files[0])
+}

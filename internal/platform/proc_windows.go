@@ -49,11 +49,26 @@ func Processes() (map[uint32]Process, error) {
 	return table, nil
 }
 
+// ParentOf is the process that started pid, or 0. Windows keeps only the
+// number of the parent, and gives that number to another process once the
+// parent has ended. Such a process started after pid, so it is not its parent.
+func ParentOf(table map[uint32]Process, pid uint32) uint32 {
+	parent := table[pid].Parent
+	if parent == 0 {
+		return 0
+	}
+	child, known := ProcessStart(pid)
+	if older, ok := ProcessStart(parent); known && ok && older > child {
+		return 0
+	}
+	return parent
+}
+
 // Ancestor finds the nearest process with this name above pid, and the
 // process just below it.
 func Ancestor(table map[uint32]Process, pid uint32, name string) (found, child uint32) {
 	for depth := 0; depth < 32; depth++ {
-		parent := table[pid].Parent
+		parent := ParentOf(table, pid)
 		if parent == 0 {
 			break
 		}
@@ -71,7 +86,7 @@ func IsUnder(table map[uint32]Process, pid, top uint32) bool {
 		if pid == top {
 			return true
 		}
-		pid = table[pid].Parent
+		pid = ParentOf(table, pid)
 	}
 	return false
 }
@@ -131,8 +146,12 @@ func ConsoleHost(pid uint32) uint32 {
 }
 
 // LockReports makes hooks that run at the same moment take turns.
-func LockReports() (unlock func()) {
-	name, _ := windows.UTF16PtrFromString(`Local\taskmux-report`)
+func LockReports() (unlock func()) { return Lock("taskmux-report") }
+
+// Lock makes the programs that ask for the same name take turns, for at most
+// two seconds each.
+func Lock(lock string) (unlock func()) {
+	name, _ := windows.UTF16PtrFromString(`Local\` + lock)
 	runtime.LockOSThread() // a mutex belongs to a thread
 	h, _ := windows.CreateMutex(nil, false, name)
 	if h != 0 {

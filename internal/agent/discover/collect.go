@@ -44,6 +44,12 @@ func (s Snapshot) Failed() bool { return s.ClaudeFailed && len(s.Sessions) == 0 
 // SetReported replaces the sessions that came from `taskmux report`.
 func (s *Snapshot) SetReported(reported []*session.Session) {
 	s.Reported = reported
+	ready := map[string]bool{}
+	for _, old := range s.Sessions {
+		if old.Status == session.Ready {
+			ready[old.RowKey()] = true
+		}
+	}
 	var table map[uint32]platform.Process
 	if len(reported)+len(s.Found) > 0 {
 		table, _ = platform.Processes()
@@ -72,6 +78,13 @@ func (s *Snapshot) SetReported(reported []*session.Session) {
 	s.Sessions = append(all, Uncovered(s.Found, all, table)...)
 	s.AddCheckouts()
 	MarkReady(s.Sessions, s.Clients, time.Now())
+	// When you last used each window is as old as the last full look, so it
+	// cannot tell that you have not seen what just finished. That look decides.
+	for _, now := range s.Sessions {
+		if now.Status == session.Ready && !ready[now.RowKey()] {
+			now.Status = session.Idle
+		}
+	}
 }
 
 func Collect(ctx context.Context) Snapshot {
@@ -233,7 +246,7 @@ func FindPane(s *session.Session, panes []*psmux.Pane, byHost map[uint32]*psmux.
 		if p := byPID[pid]; p != nil {
 			return p
 		}
-		pid = table[pid].Parent
+		pid = platform.ParentOf(table, pid)
 	}
 	var found *psmux.Pane
 	for _, p := range panes {

@@ -118,3 +118,29 @@ func TestReady(t *testing.T) {
 		t.Errorf("left: %v", left)
 	}
 }
+
+func TestReadyWaitsForAFullLook(t *testing.T) {
+	t.Setenv("TASKMUX_DATA", t.TempDir())
+	now := time.Now()
+	dir, _ := discover.SeenDir()
+	if err := discover.Touch(filepath.Join(dir, discover.SeenStart), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	pane := &psmux.Pane{Session: "s", ID: "%1", Active: true}
+	// As of the last full look, you last typed there ten seconds ago.
+	snap := discover.Snapshot{Panes: []*psmux.Pane{pane}, Clients: []psmux.Client{{Session: "s", Activity: now.Add(-10 * time.Second).Unix()}}}
+	done := &session.Session{Agent: "pi", ID: "x", Status: session.Idle, Since: now.Add(-2 * time.Second), Worked: true, Reported: &session.PaneRef{Session: "s", ID: "%1"}}
+	snap.SetReported([]*session.Session{done})
+	if len(snap.Sessions) != 1 || snap.Sessions[0].Pane != pane {
+		t.Fatalf("sessions %+v", snap.Sessions)
+	}
+	if done.Status != session.Idle {
+		t.Error("old key presses decided that you have not seen it")
+	}
+	// The full look finds that you were not there: ready, and it stays so.
+	discover.MarkReady(snap.Sessions, snap.Clients, now)
+	snap.SetReported([]*session.Session{done})
+	if done.Status != session.Ready {
+		t.Errorf("after a full look: %v", done.Status)
+	}
+}

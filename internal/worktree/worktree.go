@@ -359,6 +359,13 @@ func (w *NewWork) checkDirty(ctx context.Context) error {
 	if w.Dirty == 0 {
 		w.Move = false
 	}
+	// The new worktree is such a repo too, once it is made: git stash would
+	// try to take it along, and fail.
+	if w.Move && platform.InsideFolder(w.Root, w.Main.Root) {
+		if _, err := git.Run(ctx, w.Main.Root, "check-ignore", "-q", "--", w.Root); err != nil {
+			return fmt.Errorf("--with-changes cannot be used while new worktrees go into the main checkout, in %s; let git ignore that folder first", filepath.Dir(w.Root))
+		}
+	}
 	if w.Move && w.Start != w.commit(ctx, "HEAD") {
 		return errors.New("--with-changes works only for a new branch that starts from what is open in the main checkout")
 	}
@@ -623,6 +630,16 @@ func (w *NewWork) AddWorktree(ctx context.Context) error {
 	// A worktree that is there although ours was not made is somebody else's:
 	// another taskmux new can have taken the folder a moment ago.
 	added := false
+	// The branch's settings as they were. A branch that was there before
+	// keeps them when this fails, so they are put back.
+	old := map[string]string{}
+	set := func(key, value string) error {
+		if _, known := old[key]; !known {
+			out, _ := git.Run(ctx, w.Main.Root, "config", "--get", key)
+			old[key] = strings.TrimSpace(out)
+		}
+		return git.Change(ctx, w.Main.Root, "config", key, value)
+	}
 	w.undo = append(w.undo, func() error {
 		if c := git.Open(w.Root); added && c != nil && c.Linked {
 			if err := DeleteWorktree(ctx, w.Main, w.Root, 2*time.Second); err != nil {
@@ -630,6 +647,13 @@ func (w *NewWork) AddWorktree(ctx context.Context) error {
 			}
 		}
 		_ = os.Remove(filepath.Dir(w.Root)) // only when it is empty
+		for key, value := range old {
+			if value == "" {
+				_ = git.Change(ctx, w.Main.Root, "config", "--unset", key)
+			} else {
+				_ = git.Change(ctx, w.Main.Root, "config", key, value)
+			}
+		}
 		for _, c := range git.LinkedCheckouts(w.Main.Common) {
 			if c.Branch == w.Branch {
 				return nil // the same goes for a branch that is open
@@ -645,17 +669,17 @@ func (w *NewWork) AddWorktree(ctx context.Context) error {
 	}
 	added = true
 	if w.Base != "" {
-		if err := git.Change(ctx, w.Main.Root, "config", git.BaseConfig(w.Branch), w.Base); err != nil {
+		if err := set(git.BaseConfig(w.Branch), w.Base); err != nil {
 			return err
 		}
 	}
-	if err := git.Change(ctx, w.Main.Root, "config", portConfig(w.Branch), strconv.Itoa(w.Port)); err != nil {
+	if err := set(portConfig(w.Branch), strconv.Itoa(w.Port)); err != nil {
 		return err
 	}
 	if w.Session == "" {
 		return nil
 	}
-	return git.Change(ctx, w.Main.Root, "config", SessionConfig(w.Branch), SessionRef{w.server, w.Session}.String())
+	return set(SessionConfig(w.Branch), SessionRef{w.server, w.Session}.String())
 }
 
 // DeleteWorktree removes a worktree's folder and git's note of it. It does not

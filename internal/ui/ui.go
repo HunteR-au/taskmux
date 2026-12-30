@@ -177,8 +177,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ApplySnapshot(discover.Snapshot(msg))
 		again := tea.Tick(refreshEvery, func(time.Time) tea.Msg { return refreshMsg{} })
 		if m.Dock != nil && m.loaded {
-			l, snap := m.Listing, m.Snap
-			return m, tea.Batch(again, m.docked(func(d *Dock, ctx context.Context) error { return d.begin(ctx, l, snap) }))
+			var rows []*session.Session
+			for _, s := range m.Listing.Rows() {
+				rows = append(rows, frozen(s))
+			}
+			snap := m.Snap
+			return m, tea.Batch(again, m.docked(func(d *Dock, ctx context.Context) error { return d.begin(ctx, rows, snap) }))
 		}
 		return m, again
 	case WentMsg:
@@ -564,6 +568,13 @@ func clean2(s string) string {
 	return platform.Clean(s)
 }
 
+// frozen is a copy of a session for work in the background. The list goes on
+// changing the one it has, at every refresh.
+func frozen(s *session.Session) *session.Session {
+	c := *s
+	return &c
+}
+
 func (m *Model) GoTo(s *session.Session) tea.Cmd {
 	if s == nil {
 		return nil
@@ -571,6 +582,7 @@ func (m *Model) GoTo(s *session.Session) tea.Cmd {
 	if m.Dock != nil {
 		return m.show(s, true)
 	}
+	s = frozen(s)
 	clients, chosen, pick := m.Snap.Clients, m.chosen, m.Pick
 	if pick {
 		if chosen = m.Own; m.OutOfReach(s) {
@@ -613,7 +625,7 @@ func (m *Model) show(s *session.Session, focus bool) tea.Cmd {
 	if s == nil {
 		return nil
 	}
-	d := m.Dock
+	d, s := m.Dock, frozen(s)
 	return func() tea.Msg {
 		err := d.show(context.Background(), s, focus)
 		if err == nil {
@@ -682,8 +694,9 @@ func (m *Model) edit(s *session.Session) tea.Cmd {
 		m.fail(errors.New(s.Label() + " is on another psmux server, which this window cannot show"))
 		return nil
 	}
+	beside := s.Pane
 	return func() tea.Msg {
-		p, err := worktree.OpenEditorWindow(context.Background(), tree, editor, s.Pane)
+		p, err := worktree.OpenEditorWindow(context.Background(), tree, editor, beside)
 		return EditedMsg{name, p, err}
 	}
 }
@@ -693,6 +706,7 @@ func (m *Model) openHere(s *session.Session) tea.Cmd {
 	if s == nil {
 		return nil
 	}
+	s = frozen(s)
 	return func() tea.Msg {
 		p, err := preparePane(context.Background(), s)
 		return attachMsg{p, err}
@@ -982,7 +996,8 @@ func (m *Model) clientText() string {
 		return "switches this window"
 	}
 	for _, c := range m.Snap.Clients {
-		if c.ID() == m.chosen {
+		// A window on another psmux server cannot show this one.
+		if c.ID() == m.chosen && c.Server == server {
 			return "switches: " + platform.Clean(c.Session) + " (chosen)"
 		}
 	}

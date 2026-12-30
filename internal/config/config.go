@@ -23,6 +23,8 @@ import (
 
 const defaultCutoff = "12h"
 
+var byteOrderMark = []byte("\xef\xbb\xbf")
+
 // Rule hides sessions. Exactly one of Session, Name, Cwd and Agent is set.
 type Rule struct {
 	Session string `json:"session,omitempty"` // "agent/id", this session only
@@ -160,7 +162,8 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if err == nil {
-		if err := json.Unmarshal(b, cfg); err != nil {
+		// Some Windows editors put a byte order mark first.
+		if err := json.Unmarshal(bytes.TrimPrefix(b, byteOrderMark), cfg); err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 	}
@@ -188,6 +191,9 @@ func LoadConfig() (*Config, error) {
 // command in another window do not undo each other. A file that cannot be
 // read is never overwritten.
 func UpdateConfig(change func(*Config)) (*Config, error) {
+	// Reading and writing are one step, or the later of two saves at the
+	// same moment would undo the earlier one.
+	defer platform.Lock("taskmux-config")()
 	cfg, err := LoadConfig()
 	if err != nil {
 		return nil, err
@@ -220,7 +226,7 @@ func UpdateConfig(change func(*Config)) (*Config, error) {
 // They come last. Only the top level is kept this way.
 func withOthers(written, old []byte) ([]byte, error) {
 	var all map[string]json.RawMessage
-	if json.Unmarshal(old, &all) != nil {
+	if json.Unmarshal(bytes.TrimPrefix(old, byteOrderMark), &all) != nil {
 		return written, nil // no file yet
 	}
 	known := map[string]bool{}

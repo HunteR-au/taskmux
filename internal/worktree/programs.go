@@ -3,6 +3,7 @@ package worktree
 import (
 	"hash/fnv"
 	"net"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -328,13 +329,23 @@ func ApplyRule(r config.ProgramRule, p Program, seen *view, v Values, shell stri
 }
 
 // gitBash is the bash.exe that sets up Git's programs, for a shell that
-// belongs to the same Git.
+// belongs to the same Git. Other installs with a usr\bin, such as MSYS2, do
+// not have one.
 func gitBash(path string) string {
 	dir, ok := strings.CutSuffix(strings.ToLower(filepath.Dir(path)), `\usr\bin`)
 	if !ok {
 		return ""
 	}
-	return filepath.Join(path[:len(dir)], "bin", "bash.exe")
+	if bash := filepath.Join(path[:len(dir)], "bin", "bash.exe"); isFile(bash) {
+		return bash
+	}
+	return ""
+}
+
+// isFile can be replaced in tests, which have no Git in a fixed place.
+var isFile = func(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
 }
 
 // MovePaths turns paths in the main checkout into the same ones in the

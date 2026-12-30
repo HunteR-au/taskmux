@@ -67,7 +67,7 @@ type hookEntry struct {
 // Parse lists the hooks of every event. Settings in "hooks" that are not a
 // list are not ours to understand.
 func (f HookFile) Parse(src []byte) (v hujson.Value, events map[string][]hookEntry, has bool, err error) {
-	if v, err = hujson.Parse(src); err != nil {
+	if v, err = hujson.Parse(bytes.TrimPrefix(src, byteOrderMark)); err != nil {
 		return v, nil, false, err
 	}
 	std := v.Clone()

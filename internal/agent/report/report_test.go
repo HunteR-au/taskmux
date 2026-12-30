@@ -97,3 +97,28 @@ func TestDeadAndReusedProcessesAreDropped(t *testing.T) {
 		t.Error("the old file should be gone")
 	}
 }
+
+func TestUnfinishedFilesAreRemoved(t *testing.T) {
+	dir := filepath.Join(testkit.TestData(t), "sessions")
+	os.MkdirAll(dir, 0o700)
+	old, fresh := filepath.Join(dir, ".taskmux-1.tmp"), filepath.Join(dir, ".taskmux-2.tmp")
+	os.WriteFile(old, nil, 0o600)
+	os.WriteFile(fresh, nil, 0o600)
+	before := time.Now().Add(-2 * time.Minute)
+	os.Chtimes(old, before, before)
+	report.CollectReported()
+	if _, err := os.Stat(old); err == nil {
+		t.Error("one that a hook left behind is still there")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Error("one that is being written was removed")
+	}
+}
+
+func TestReportCannotTakeACodexFile(t *testing.T) {
+	testkit.TestData(t)
+	in := fmt.Sprintf(`{"agent":"codex-12","pid":%d,"session_id":"s1","state":"idle"}`, os.Getpid())
+	if err := report.Report(strings.NewReader(in), testkit.T0); err == nil {
+		t.Error("want an error")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"taskmux/internal/agent/connect"
@@ -370,12 +371,21 @@ func RunClean(args []string) error {
 			fmt.Println("Could not ask origin, so this goes by what is known here.")
 		}
 	}
-	snap := discover.Collect(ctx)
+	snap, taken := discover.Collect(ctx), time.Now()
 	var last *OldWork // ends our own session, so it has to wait
 	var lastCommits []string
 	failed := 0
 	remove := func(w *OldWork, commits []string) {
-		if err := w.finishUp(ctx); err != nil {
+		// You can have taken a while to answer, and an agent can have gone
+		// to work meanwhile.
+		if time.Since(taken) > 3*time.Second {
+			snap, taken = discover.Collect(ctx), time.Now()
+		}
+		w, err := w.again(ctx, snap)
+		if err == nil {
+			err = w.finishUp(ctx)
+		}
+		if err != nil {
 			fmt.Println("  Not removed:", err)
 			failed++
 			return
@@ -412,6 +422,22 @@ func RunClean(args []string) error {
 		return errors.New("some worktrees could not be removed")
 	}
 	return nil
+}
+
+// again looks at a worktree once more, with what is open now. It has to be as
+// it was when you agreed, and nothing in it may be busy.
+func (w *OldWork) again(ctx context.Context, snap discover.Snapshot) (*OldWork, error) {
+	now, err := Inspect(ctx, snap, w.Tree)
+	if err != nil {
+		return nil, err
+	}
+	if now.head != w.head || listHash(now.files) != listHash(w.files) {
+		return nil, fmt.Errorf("something changed in %s meanwhile, so it was kept", w.Tree.Root)
+	}
+	if err := now.Blocked(false); err != nil {
+		return nil, err
+	}
+	return now, nil
 }
 
 // Cleanable decides whether a worktree can be offered for removal, and why.

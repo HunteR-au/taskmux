@@ -83,3 +83,17 @@ func TestCount(t *testing.T) {
 		t.Errorf("base = %q, %v", name, err)
 	}
 }
+
+func TestDiffWhenAFileHasJustGone(t *testing.T) {
+	t.Parallel()
+	_, tree := testkit.TestRepo(t)
+	testkit.Put(t, filepath.Join(tree, "here.txt"), "x\n")
+	for _, files := range [][]string{{"here.txt", "gone.txt"}, {"gone.txt"}} {
+		index, err := git.Open(tree).IndexWith(context.Background(), files)
+		if err != nil {
+			t.Errorf("%v: %v", files, err)
+			continue
+		}
+		os.Remove(index)
+	}
+}

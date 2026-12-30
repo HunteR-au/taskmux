@@ -84,6 +84,12 @@ func Inspect(ctx context.Context, snap discover.Snapshot, tree *git.Checkout) (*
 	if w.files, err = changedFiles(ctx, tree.Root); err != nil {
 		return nil, err
 	}
+	// A repo that keeps its own .git folder leaves nothing in modules.
+	if inner, _, err := indexNotes(ctx, tree.Root); err != nil {
+		return nil, err
+	} else if len(inner) > 0 {
+		return nil, fmt.Errorf("%s has a git repo of its own in it (%s), which can hold work that git does not show here; remove it yourself", tree.Root, platform.Clean(inner[0]))
+	}
 	if snap.Incomplete {
 		return nil, fmt.Errorf("could not check what is open there: %s", strings.Join(snap.Warnings, "; "))
 	}
@@ -195,7 +201,51 @@ func changedFiles(ctx context.Context, root string) ([]string, error) {
 			files = append(files, f)
 		}
 	}
-	return files, nil
+	_, hidden, err := indexNotes(ctx, root)
+	return append(files, hidden...), err
+}
+
+// indexNotes finds what git status does not show. inner are repos of their
+// own that are committed as a link. hidden are files that git was told not to
+// look at (skip-worktree, assume-unchanged) and that differ from what is
+// committed all the same; they come as status would print them.
+func indexNotes(ctx context.Context, root string) (inner, hidden []string, err error) {
+	out, err := git.Run(ctx, root, "ls-files", "-v", "-s", "-z")
+	if err != nil {
+		return nil, nil, err
+	}
+	var paths, want []string
+	for _, entry := range strings.Split(out, "\x00") {
+		meta, path, ok := strings.Cut(entry, "\t")
+		f := strings.Fields(meta) // mark, mode, hash, stage
+		if !ok || len(f) != 4 {
+			continue
+		}
+		switch {
+		case f[1] == "160000":
+			inner = append(inner, path)
+		case f[0] == "S" || f[0] != strings.ToUpper(f[0]): // a small letter is assume-unchanged
+			if _, err := os.Lstat(filepath.Join(root, path)); err == nil && !strings.ContainsAny(path, "\r\n") {
+				paths, want = append(paths, path), append(want, f[2])
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return inner, nil, nil
+	}
+	cmd := git.Command(ctx, root, "hash-object", "--stdin-paths")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\n") + "\n")
+	hashes, err := cmd.Output()
+	if err != nil {
+		return nil, nil, fmt.Errorf("git hash-object: %s", platform.CommandError(err))
+	}
+	got := strings.Fields(string(hashes))
+	for i, path := range paths {
+		if i >= len(got) || got[i] != want[i] {
+			hidden = append(hidden, " M "+path)
+		}
+	}
+	return inner, hidden, nil
 }
 
 // CleanupJob removes one worktree: its psmux sessions, folder and branch.
@@ -278,7 +328,8 @@ func RunCleanup(args []string) error {
 
 func (j CleanupJob) waitForParent() error {
 	for range 300 {
-		if at, running := platform.ProcessStart(j.Wait); !running || at != j.Began {
+		// Began is 0 when it could not be read; then only the end counts.
+		if at, running := platform.ProcessStart(j.Wait); !running || j.Began != 0 && at != j.Began {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)

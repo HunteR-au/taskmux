@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"taskmux/internal/agent/discover"
+	"taskmux/internal/psmux"
 	"taskmux/internal/session"
 	"taskmux/internal/testkit"
 )
@@ -61,5 +62,29 @@ func TestHiddenSessionThatNeedsYouIsAlwaysSaid(t *testing.T) {
 	m.ApplySnapshot(discover.Snapshot{Sessions: []*session.Session{a, b}, Warnings: []string{"psmux does not answer"}})
 	if got := ansi.Strip(m.Render()); !strings.Contains(got, "(1 needs you)") || !strings.Contains(got, "psmux does not answer") {
 		t.Errorf("with a warning:\n%s", got)
+	}
+}
+
+func TestChosenWindowOnAnotherServerIsNotNamed(t *testing.T) {
+	testkit.TestData(t)
+	a := testkit.Sess("alpha", session.Idle, time.Minute)
+	a.Pane = &psmux.Pane{Server: "dev", Session: "x"}
+	m := newModel(t, a)
+	m.ApplySnapshot(discover.Snapshot{Sessions: []*session.Session{a}, Clients: []psmux.Client{
+		{Server: "", Name: "c1", Session: "main", Activity: 5}, {Server: "dev", Name: "c2", Session: "there", Activity: 1},
+	}})
+	chosen := 0
+	for range 3 {
+		press(m, "t")
+		got := ansi.Strip(m.Render())
+		if strings.Contains(got, "main (chosen)") {
+			t.Errorf("a window on another server is named as the one that Enter switches:\n%s", got)
+		}
+		if strings.Contains(got, "there (chosen)") {
+			chosen++
+		}
+	}
+	if chosen != 1 {
+		t.Errorf("the window on its own server was named %d times", chosen)
 	}
 }

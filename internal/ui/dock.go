@@ -499,14 +499,14 @@ func viewClient(ctx context.Context, server string, pid uint32) (psmux.Client, b
 
 // begin fills the view when the dock opens: with the agent that needs you
 // most, otherwise with the psmux session used last.
-func (d *Dock) begin(ctx context.Context, l config.Listing, snap discover.Snapshot) error {
+func (d *Dock) begin(ctx context.Context, rows []*session.Session, snap discover.Snapshot) error {
 	d.mu.Lock()
 	opened := d.opened
 	d.mu.Unlock()
 	if opened {
 		return nil
 	}
-	for _, s := range l.Rows() {
+	for _, s := range rows {
 		if s.Pane != nil {
 			return d.show(ctx, s, false)
 		}

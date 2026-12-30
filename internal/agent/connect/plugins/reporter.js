@@ -15,15 +15,25 @@ function reporter(agent) {
     next = undefined
     busy = true
     let finished = false
+    let limit
     const done = (failed) => {
       if (finished) return
       finished = true
       busy = false
+      clearTimeout(limit)
       if (failed) setTimeout(() => (last = ""), 5000).unref?.() // try again later
       pump()
     }
     try {
       const child = spawn(TASKMUX, ["report"], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true })
+      // One that hangs must not hold up every report after it.
+      limit = setTimeout(() => {
+        try {
+          child.kill()
+        } catch {}
+        done(true)
+      }, 5000)
+      limit.unref?.()
       child.on("error", () => done(true))
       child.on("close", () => done(false))
       child.stdin.on("error", () => {})

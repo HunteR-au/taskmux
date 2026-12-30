@@ -163,7 +163,7 @@ func reportHook(agent, event string, in io.Reader, now time.Time) error {
 // process just below it.
 func agentAbove(table map[uint32]platform.Process, pid uint32, agent string) (found, child uint32) {
 	for depth := 0; depth < 32; depth++ {
-		parent := table[pid].Parent
+		parent := platform.ParentOf(table, pid)
 		if parent == 0 {
 			break
 		}

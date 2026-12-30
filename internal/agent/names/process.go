@@ -38,13 +38,22 @@ func Of(name string, args func() []string) string {
 	if agent == "codex" && Contains(rest, "app-server") {
 		return ""
 	}
+	// The first word that is not an option says what it does. A word right
+	// after an option can be that option's value, as in `-m gpt-5 mcp`, so
+	// the search goes on past it.
+	value := false
 	for _, a := range rest {
-		if !strings.HasPrefix(a, "-") {
-			if serverCommands[a] {
-				return ""
-			}
+		if strings.HasPrefix(a, "-") {
+			value = !strings.Contains(a, "=")
+			continue
+		}
+		if serverCommands[a] {
+			return ""
+		}
+		if !value {
 			break
 		}
+		value = false
 	}
 	return agent
 }

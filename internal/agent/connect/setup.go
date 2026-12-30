@@ -263,7 +263,47 @@ type configEdit struct {
 	add, remove func([]byte) ([]byte, bool, error)
 }
 
+// byteOrderMark is what some Windows editors put at the start of a file. The
+// parsers do not take it.
+var byteOrderMark = []byte("\xef\xbb\xbf")
+
+// keepingMark makes add and remove work on a file that starts with a byte
+// order mark, and leaves the mark where it was.
+func (e configEdit) keepingMark() configEdit {
+	wrap := func(f func([]byte) ([]byte, bool, error)) func([]byte) ([]byte, bool, error) {
+		return func(src []byte) ([]byte, bool, error) {
+			body, marked := bytes.CutPrefix(src, byteOrderMark)
+			out, changed, err := f(body)
+			if err != nil || !marked {
+				return out, changed, err
+			}
+			return append(bytes.Clone(byteOrderMark), out...), changed, nil
+		}
+	}
+	e.add, e.remove = wrap(e.add), wrap(e.remove)
+	return e
+}
+
+// leavesNothing tells whether a file from which ours was taken out holds only
+// what setup itself would have put around it, such as an empty "hooks".
+func (e configEdit) leavesNothing(out []byte) bool {
+	made, _, err := e.add(nil)
+	if err != nil {
+		return false
+	}
+	bare, _, err := e.remove(made)
+	if err != nil {
+		return false
+	}
+	out = bytes.TrimSpace(bytes.TrimPrefix(out, byteOrderMark))
+	if bare = bytes.TrimSpace(bare); len(out) == 0 || len(bare) == 0 {
+		return len(out) == len(bare)
+	}
+	return sameJSON(out, bare)
+}
+
 func (p *Plan) edit(e configEdit) error {
+	e = e.keepingMark()
 	now, err := os.ReadFile(e.path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -312,6 +352,7 @@ func (p *Plan) edit(e configEdit) error {
 }
 
 func (p *Plan) undo(e configEdit) error {
+	e = e.keepingMark()
 	rec, err := loadSetupRecord(e.agent)
 	if err != nil {
 		return err
@@ -339,7 +380,12 @@ func (p *Plan) undo(e configEdit) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", e.path, err)
 	}
-	if changed {
+	switch {
+	case !changed:
+	case !rec.Existed && rec.Written != nil && e.leavesNothing(out):
+		// Setup made the file, and nothing of yours has come into it since.
+		p.add("delete "+e.path+", which setup created", func() error { return os.Remove(e.path) })
+	default:
 		p.add("take out of "+e.path+": "+e.what, func() error { return platform.WriteFile(e.path, out) })
 	}
 	return nil
@@ -348,8 +394,16 @@ func (p *Plan) undo(e configEdit) error {
 // forget deletes the setup record, once everything else has been undone.
 func (p *Plan) forget(agent string) error {
 	path, err := setupRecordPath(agent)
-	if err != nil || len(p.Steps) == 0 {
+	if err != nil {
 		return err
+	}
+	if len(p.Steps) == 0 {
+		// Nothing of ours is left in the agent's files, but the note is: a
+		// copy of your config that would otherwise stay for good.
+		if fileExists(path) {
+			p.add("delete what setup noted in "+path, func() error { return os.Remove(path) })
+		}
+		return nil
 	}
 	last := &p.Steps[len(p.Steps)-1]
 	do := last.Do
@@ -468,7 +522,7 @@ func PlanOpencodeRemove(dir string) (Plan, error) {
 
 // PluginEntries parses a config that may contain comments.
 func PluginEntries(src []byte) (hujson.Value, []any, bool, error) {
-	v, err := hujson.Parse(src)
+	v, err := hujson.Parse(bytes.TrimPrefix(src, byteOrderMark))
 	if err != nil {
 		return v, nil, false, err
 	}

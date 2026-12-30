@@ -2,6 +2,7 @@ package discover
 
 import (
 	"context"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -158,8 +159,10 @@ func NoteScreen(path string, seen report.Record, state, reason string, now time.
 	}
 	unlock := platform.LockReports()
 	defer unlock()
+	// Any report since changes something in the record, also one that says
+	// the same status again: a second question, for example.
 	r, err := report.ReadRecord(path)
-	if err != nil || r.Changed != seen.Changed || r.State != seen.State || r.At != seen.At || r.Started != seen.Started {
+	if err != nil || !reflect.DeepEqual(r, seen) {
 		return false
 	}
 	r.Screen = nil

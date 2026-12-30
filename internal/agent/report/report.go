@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -87,7 +88,8 @@ func Report(in io.Reader, now time.Time) error {
 	if err := json.Unmarshal(b, &r.reportInput); err != nil {
 		return fmt.Errorf("report is not valid JSON: %w", err)
 	}
-	if !agentName.MatchString(r.Agent) {
+	// A name such as codex-12 would give a file that a Codex hook also uses.
+	if !agentName.MatchString(r.Agent) || strings.HasPrefix(r.Agent, "codex-") {
 		return fmt.Errorf("bad agent name %q", r.Agent)
 	}
 	if r.PID == 0 {
@@ -178,6 +180,14 @@ func CollectReported() []*session.Session {
 	dir, err := sessionsDir()
 	if err != nil {
 		return nil
+	}
+	// A hook that was ended in the middle of a write leaves its unfinished
+	// file, which nobody else removes.
+	left, _ := filepath.Glob(filepath.Join(dir, ".taskmux-*.tmp"))
+	for _, p := range left {
+		if st, err := os.Stat(p); err == nil && time.Since(st.ModTime()) > time.Minute {
+			_ = os.Remove(p)
+		}
 	}
 	paths, _ := filepath.Glob(filepath.Join(dir, "*.json"))
 	var sessions []*session.Session

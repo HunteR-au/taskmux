@@ -401,9 +401,20 @@ func (c *Checkout) IndexWith(ctx context.Context, files []string) (path string, 
 	if err != nil {
 		return "", ErrNoGit
 	}
+	// An agent can have deleted or renamed a file since the list was made,
+	// and git add stops at the first one that is not there.
+	var there []string
+	for _, f := range files {
+		if _, err := os.Lstat(filepath.Join(c.Root, f)); err == nil {
+			there = append(there, f)
+		}
+	}
+	if len(there) == 0 {
+		return path, nil
+	}
 	cmd := platform.QuietCommand(ctx, bin, "-C", c.Root, "--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul")
 	cmd.Env = Env("GIT_INDEX_FILE=" + path)
-	cmd.Stdin = strings.NewReader(strings.Join(files, "\x00") + "\x00")
+	cmd.Stdin = strings.NewReader(strings.Join(there, "\x00") + "\x00")
 	if _, err = cmd.Output(); err != nil {
 		return "", fmt.Errorf("git add: %s", platform.CommandError(err))
 	}

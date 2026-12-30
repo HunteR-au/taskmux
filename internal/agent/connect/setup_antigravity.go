@@ -35,7 +35,7 @@ func antigravityPath() (string, error) {
 
 // antigravitySets lists the names in the file, in order.
 func antigravitySets(src []byte) (hujson.Value, *hujson.Object, map[string]any, error) {
-	v, err := hujson.Parse(src)
+	v, err := hujson.Parse(bytes.TrimPrefix(src, byteOrderMark))
 	if err != nil {
 		return v, nil, nil, err
 	}

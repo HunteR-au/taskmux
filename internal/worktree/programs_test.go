@@ -422,3 +422,18 @@ func TestPortsInUseOnIPv6Only(t *testing.T) {
 	}
 	t.Skip("no free ports to try with")
 }
+
+func TestGitBashHasToBeThere(t *testing.T) {
+	dir := t.TempDir()
+	msys := filepath.Join(dir, "msys64", "usr", "bin", "bash.exe")
+	ours := filepath.Join(dir, "Git", "usr", "bin", "bash.exe")
+	testkit.Put(t, msys, "")
+	testkit.Put(t, ours, "")
+	testkit.Put(t, filepath.Join(dir, "Git", "bin", "bash.exe"), "")
+	if got := gitBash(msys); got != "" {
+		t.Errorf("MSYS2 has no bin\\bash.exe: %s", got)
+	}
+	if got := gitBash(ours); !strings.EqualFold(got, filepath.Join(dir, "Git", "bin", "bash.exe")) {
+		t.Errorf("Git's own: %s", got)
+	}
+}
