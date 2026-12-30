@@ -135,10 +135,11 @@ type PaneJob struct {
 	Line   string   `json:"line,omitempty"` // a command, in place of Run
 	Show   string   `json:"show,omitempty"` // Run, for people to read
 
-	Venv  string            `json:"venv,omitempty"`
-	Env   map[string]string `json:"env,omitempty"`
-	Shell string            `json:"shell,omitempty"` // to type in; otherwise the default of psmux
-	Lines string            `json:"lines,omitempty"` // the shell for commands from the settings, when it is another one
+	Venv   string            `json:"venv,omitempty"`
+	Env    map[string]string `json:"env,omitempty"`
+	Shell  string            `json:"shell,omitempty"`  // to type in; otherwise the default of psmux
+	Distro string            `json:"distro,omitempty"` // for wsl.exe as that shell: which one
+	Lines  string            `json:"lines,omitempty"`  // the shell for commands from the settings, when it is another one
 }
 
 // Command is what the job starts, for people to read, or "".
@@ -195,7 +196,7 @@ func RunPane(args []string) error {
 	if j.Line != "" || len(j.Run) > 0 {
 		j.start(ctrlC)
 	}
-	err = here(plainShell(j.Shell))
+	err = here(plainShell(j.Shell, j.Distro))
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return nil // the last command in the shell failed, which is not ours
@@ -381,8 +382,12 @@ func WaitForSetup(id string, ctrlC <-chan os.Signal, patience time.Duration) str
 
 // plainShell is a shell for typing. psmux follows cd in PowerShell with a hook
 // that it only adds to the shells it starts itself.
-func plainShell(shell string) *exec.Cmd {
+func plainShell(shell, distro string) *exec.Cmd {
 	switch platform.ProgramName(shell) {
+	case "wsl":
+		if distro != "" {
+			return exec.Command(shell, "-d", distro)
+		}
 	case "pwsh", "powershell":
 		var hook strings.Builder
 		for _, name := range []string{"Set-Location", "Push-Location", "Pop-Location"} {
@@ -430,6 +435,12 @@ func ShellCommand(shell, line string) *exec.Cmd {
 		return cmd
 	case "pwsh", "powershell":
 		return exec.Command(shell, "-NoLogo", "-Command", line)
+	case "wsl":
+		// It hands the rest of its command line to the shell of the distro
+		// as it is, which is what typing the line there would do.
+		cmd := exec.Command(shell)
+		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `wsl.exe --shell-type login -- ` + line}
+		return cmd
 	}
 	return exec.Command(shell, "-c", line)
 }

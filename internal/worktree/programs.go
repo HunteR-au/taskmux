@@ -18,6 +18,7 @@ import (
 	"taskmux/internal/config"
 	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
+	"taskmux/internal/wsl"
 )
 
 // Program is a process in a pane.
@@ -60,8 +61,20 @@ func programsIn(panes []*psmux.Pane) map[*psmux.Pane][]Program {
 
 var unixShells = map[string]bool{"bash": true, "sh": true, "zsh": true, "fish": true, "dash": true}
 
+// wsl.exe counts as one: what runs in it are programs of Linux, which only
+// the distro knows.
 func isShell(name string) bool {
-	return unixShells[name] || name == "pwsh" || name == "powershell" || name == "cmd" || name == "nu"
+	return unixShells[name] || name == "pwsh" || name == "powershell" || name == "cmd" || name == "nu" || name == "wsl"
+}
+
+// DistroIn is the distro of WSL that a pane's shell was asked to open, or "".
+func DistroIn(list []Program) string {
+	for _, p := range list {
+		if p.name() == "wsl" && p.shellScript() == 0 {
+			return wsl.DistroIn(p.Argv)
+		}
+	}
+	return ""
 }
 
 func (p Program) name() string {

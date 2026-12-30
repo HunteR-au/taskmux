@@ -868,11 +868,11 @@ func (w *NewWork) PlanPanes(rules []config.ProgramRule) {
 			plan.Job = ApplyRule(*rule, *program, seen, v, shell)
 			plan.Job.Wait = setup.Signal
 		}
-		plan.Job.Shell = shell
+		plan.Job.Shell, plan.Job.Distro = shell, DistroIn(w.Window.In[p])
 		// Setup runs where you can see it: in a shell that is there anyway.
 		if !placed && plan.Job.Command() == "" {
 			plan.Job, placed = setup, true
-			plan.Job.Shell = shell
+			plan.Job.Shell, plan.Job.Distro = shell, DistroIn(w.Window.In[p])
 		}
 		if shell != w.shell {
 			plan.Job.Lines = w.shell

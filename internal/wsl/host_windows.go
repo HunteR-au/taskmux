@@ -175,3 +175,17 @@ func Run(ctx context.Context, distro string, args ...string) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }
+
+// Folders lists the current folders of the programs in a running distro,
+// without the helper: for a distro that has none, when all that matters is
+// whether something is in a folder that is about to go.
+func Folders(ctx context.Context, distro string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	bin := filepath.Join(os.Getenv("SystemRoot"), "System32", "wsl.exe")
+	out, err := platform.QuietCommand(ctx, bin, "-d", distro, "--cd", "/", "-e", "sh", "-c", "for p in /proc/[0-9]*; do readlink $p/cwd; done; true").Output()
+	if err != nil {
+		return nil, fmt.Errorf("WSL: %s could not be asked: %s", distro, platform.CommandError(err))
+	}
+	return strings.Split(strings.TrimSpace(string(out)), "\n"), nil
+}

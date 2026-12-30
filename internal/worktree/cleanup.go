@@ -17,10 +17,12 @@ import (
 
 	"golang.org/x/sys/windows"
 	"taskmux/internal/agent/discover"
+	"taskmux/internal/config"
 	"taskmux/internal/git"
 	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
 	"taskmux/internal/session"
+	"taskmux/internal/wsl"
 )
 
 // SessionRef names a psmux session.
@@ -46,6 +48,7 @@ type OldWork struct {
 	Others  []*psmux.Pane // panes in its folder that belong to other sessions
 	Inside  bool          // we run in one of ends
 	editors []openEditor  // in ends
+	inWSL   []string      // programs in a distro of WSL that are in its folder, and stay
 	here    bool          // our own folder is in it
 }
 
@@ -108,6 +111,9 @@ func Inspect(ctx context.Context, snap discover.Snapshot, tree *git.Checkout) (*
 		}
 		w.editors = openEditors(ending, programsIn(ending))
 	}
+	if err := w.addWSL(ctx, snap); err != nil {
+		return nil, err
+	}
 	for _, s := range snap.Sessions {
 		// One that works elsewhere, in a session that ends, ends with it.
 		ends := s.Pane != nil && slices.ContainsFunc(w.Ends, func(r SessionRef) bool { return r.has(s.Pane) })
@@ -124,6 +130,69 @@ func Inspect(ctx context.Context, snap discover.Snapshot, tree *git.Checkout) (*
 		w.here = platform.InsideFolder(cwd, tree.Root)
 	}
 	return w, nil
+}
+
+// addWSL looks for programs in distros of WSL that use the folder. Windows
+// does not know of them: the folder can be renamed and removed under them.
+func (w *OldWork) addWSL(ctx context.Context, snap discover.Snapshot) error {
+	if len(snap.Unseen) > 0 {
+		p := snap.Unseen[0]
+		return fmt.Errorf("the psmux pane %s shows %s of WSL, which taskmux cannot look into, so it cannot tell whether something there uses this folder; run taskmux doctor", p.Target(), cmp.Or(snap.PaneDistro[p], "a distro"))
+	}
+	inside := func(dir, root string) bool {
+		return root != "" && (dir == root || strings.HasPrefix(dir, strings.TrimSuffix(root, "/")+"/"))
+	}
+	for _, d := range snap.Distros {
+		if !d.Usable() || !d.Running {
+			continue
+		}
+		look := snap.WSL[d.Name]
+		if look == nil {
+			// It has no helper, because no pane shows it. A terminal outside
+			// psmux can still be in the folder.
+			root := wsl.ToLinux(d.Name, "", w.Tree.Root)
+			if root == "" {
+				continue
+			}
+			folders, err := wsl.Folders(ctx, d.Name)
+			if err != nil {
+				return err
+			}
+			for _, f := range folders {
+				if inside(f, root) {
+					w.inWSL = append(w.inWSL, "a program in "+d.Name+" of WSL")
+					break
+				}
+			}
+			continue
+		}
+		root := wsl.ToLinux(d.Name, look.Mount, w.Tree.Root)
+		for _, q := range look.Procs {
+			var pane *psmux.Pane
+			for _, p := range snap.Panes {
+				if r := q.Pane; r != nil && r.ID != "" && r.Server == p.Server && r.Session == p.Session && r.ID == p.ID {
+					pane = p
+				}
+			}
+			ends := pane != nil && slices.Contains(w.Ends, SessionRef{pane.Server, pane.Session})
+			name := platform.ProgramName(q.Name)
+			if ends {
+				// It ends with its session, and what it has not saved with it.
+				if i := slices.IndexFunc(config.Editors, func(e config.Editor) bool { return e.Terminal && e.Program == name }); i >= 0 {
+					w.editors = append(w.editors, openEditor{config.Editors[i].Name, pane})
+				}
+				continue
+			}
+			if inside(q.Cwd, root) {
+				where := "in " + d.Name + " of WSL"
+				if pane != nil {
+					where = "in the psmux pane " + pane.Target()
+				}
+				w.inWSL = append(w.inWSL, fmt.Sprintf("%s (process %d %s)", platform.Clean(name), q.PID, where))
+			}
+		}
+	}
+	return nil
 }
 
 // addPanes finds the psmux sessions that belong to the worktree: the one that
@@ -170,6 +239,9 @@ func (w *OldWork) Blocked(dropping bool) error {
 	}
 	if len(w.editors) > 0 && !dropping {
 		return fmt.Errorf("%s; save your work and close it first", w.editors[0])
+	}
+	if len(w.inWSL) > 0 {
+		return fmt.Errorf("%s is in this folder; close it or go to another folder there", w.inWSL[0])
 	}
 	if len(w.Others) > 0 {
 		return fmt.Errorf("the psmux pane %s is in this folder; close it or go to another folder there", platform.Clean(w.Others[0].Target()))
