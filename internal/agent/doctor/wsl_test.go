@@ -78,3 +78,10 @@ func TestConfiguredNetworking(t *testing.T) {
 		t.Errorf("mirrored: %q", line)
 	}
 }
+
+func TestClaudeInADistroNeedsNothing(t *testing.T) {
+	c := doctor.Checkup{Agent: "claude", Program: "claude", Status: "always connected", Installed: true, Distro: "Ubuntu"}
+	if a := c.Advice(); a != "" {
+		t.Errorf("got %q", a)
+	}
+}

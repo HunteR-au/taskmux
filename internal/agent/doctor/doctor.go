@@ -46,6 +46,8 @@ func (c Checkup) Advice() string {
 
 func (c Checkup) advice() string {
 	switch {
+	case c.Agent == "claude":
+		return "" // needs no setup
 	case c.Installed && !c.connected():
 		if c.Status != names.NotConnected {
 			return c.Agent + ": " + c.Status

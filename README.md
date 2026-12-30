@@ -271,6 +271,9 @@ Agents that run in a psmux pane with `wsl.exe` are listed like the others, with 
 - **Several distros** work at the same time. A distro that is stopped is never started, and the ones of Docker Desktop are left alone.
 - **Folders** are shown under the name that Windows has for them: `G:\work\api` for `/mnt/g/work/api`, and `\\wsl.localhost\Ubuntu\home\you\api` for `/home/you/api`.
 - **`finish`, `drop` and `clean`** keep a worktree while a program in a distro is in its folder, also one outside psmux. Windows itself would remove the folder under it.
+- **A repo inside a distro** is handled by that distro's git: counts, `diff`, `new`, `finish`, `drop` and `clean`, also the push and fetch, with the keys you have there. Its worktrees have to be in the same distro. In the settings, name it as `//wsl.localhost/Ubuntu/home/you/api`.
+- **`taskmux new` for an agent in a distro** starts the agent there: when the repo is in the distro, or when the window that is copied has its agent there. For a repo on a Windows drive the worktree is then made by the distro's git, because a worktree of one git is broken for the other. Windows git calls such a worktree "prunable"; do not run `git worktree prune` there.
+- **Ports** of a new worktree are also checked in the distro when its agent runs there.
 - **`taskmux` typed in a distro** runs `taskmux.exe`, when `~/.local/share/taskmux` is on your PATH there.
 
 ```powershell
@@ -295,6 +298,9 @@ or `{ "wsl": { "distros": ["Ubuntu"] } }` for only some. Without the helper, pan
 
 - With WSL's default networking (NAT), a program in a distro cannot reach a server on Windows through `localhost`. `taskmux doctor` says which mode is on.
 - A status that was read from the screen (`~`) can replace a newer report of an agent in a distro for a moment.
+- One git command in a distro takes about 0.2 seconds, four times as long as on Windows. Counts of a checkout there are updated about every 30 seconds.
+- A repo in one distro cannot have an agent of another distro, or worktrees on a Windows drive.
+- Git 2.48 or newer on both sides would make worktrees that work for both. That was not tried: the gits here are older.
 - Codex in a distro: the check for a refused subagent command is not done, and sessions of a shared server get no pane.
 
 ## If something is missing

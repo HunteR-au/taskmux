@@ -392,6 +392,15 @@ Checked on WSL 3.0.5 with psmux 3.4.0 and Ubuntu:
 - Each snapshot names the build that answered. Another build is replaced when this `taskmux.exe` is the newer file, so two of them do not replace each other's for ever.
 - `"wsl": {"install": false}` in the settings turns this off, and `"distros": [...]` limits it.
 
+### Git
+
+- **Whose git runs** is read from the paths, with nothing kept: a checkout on a distro's share belongs to that distro, and so does a worktree on a drive whose `.git` file names a Linux path. Everything else is for Windows git. `taskmux new` also notes the distro in the worktree's git folder, as `taskmux-distro`; without that note any running distro is used.
+- The distro's git is run as `wsl.exe -d <distro> ... -e git -C <path>`. `-C` is always given, because `wsl.exe --cd` with a folder that is not there prints an error and runs the command elsewhere. Only variables that are set are named in `WSLENV`: one that is named but not set arrives empty, and an empty `GIT_INDEX_FILE` makes every file look deleted.
+- Paths that git wrote in `.git` files are turned into the names of Windows. `git.Find` remembers for 30 seconds where a folder on a share belongs, and never looks at the share of a stopped distro.
+- A worktree for both sides needs `git worktree add --relative-paths`, and git 2.48 on both, because it sets an extension that an older git refuses the whole repo for. Otherwise the side that will use it makes it.
+- **Starting an agent in a distro:** `wsl.exe -d <distro> --cd ~ -e .local/share/taskmux/taskmux pane <base64>`. The helper goes to the folder itself and stops when it is not there, runs the agent through the user's login shell as `exec "$@"`, and then a login shell. `new` refuses when the helper there is of another build: an older one would hand `pane` to `taskmux.exe`, and start the agent on Windows.
+- Push and fetch go through a login shell, so the user's keys and helpers are found.
+
 ### Worktrees
 
 Before `finish`, `drop` or `clean` removes a folder, the snapshots are searched for programs in it. One in a psmux session that ends anyway is fine, and vim or helix there counts as an open editor. Any other blocks. A running distro without the helper is asked for the folders of its programs with a plain `sh`.
