@@ -1,0 +1,439 @@
+package worktree
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"taskmux/internal/agent/discover"
+	"taskmux/internal/git"
+	"taskmux/internal/psmux"
+	"taskmux/internal/session"
+	"taskmux/internal/testkit"
+)
+
+func commit(t *testing.T, dir, file, text string) string {
+	t.Helper()
+	testkit.Put(t, filepath.Join(dir, file), text)
+	testkit.GitDo(t, dir, "add", ".")
+	testkit.GitDo(t, dir, "commit", "-qm", "change "+file)
+	return testkit.GitDo(t, dir, "rev-parse", "HEAD")
+}
+
+func looked(t *testing.T, dir string, snap discover.Snapshot) *OldWork {
+	t.Helper()
+	w, err := Inspect(context.Background(), snap, git.Open(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func state(t *testing.T, dir string) string {
+	t.Helper()
+	return testkit.GitDo(t, dir, "status", "--porcelain") + "\n" + testkit.GitDo(t, dir, "rev-parse", "HEAD") + "\n" + testkit.GitDo(t, dir, "branch", "-a")
+}
+
+func TestMergeAndRemove(t *testing.T) {
+	t.Setenv("TASKMUX_DATA", t.TempDir())
+	ctx := context.Background()
+	main, tree := testkit.TestRepo(t)
+	t.Chdir(main)
+	head := commit(t, tree, "new.txt", "x\n")
+	testkit.GitDo(t, main, "config", "branch.main.mergeoptions", "--squash --ff")
+	testkit.Put(t, filepath.Join(main, "scratch.txt"), "mine") // untracked files do not matter
+	w := looked(t, tree, discover.Snapshot{})
+	if err := w.Merge(ctx, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := testkit.GitDo(t, main, "log", "-1", "--format=%s|%P"); !strings.HasPrefix(got, "Merge branch 'feat/login'") || !strings.HasSuffix(got, head) || len(strings.Fields(strings.Split(got, "|")[1])) != 2 {
+		t.Errorf("not a merge commit: %s", got)
+	}
+	testkit.Put(t, filepath.Join(tree, "x.log"), "ignored") // and neither do ignored ones
+	testkit.Put(t, filepath.Join(tree, "bash.exe.stackdump"), "crash")
+	if err := os.Chmod(filepath.Join(tree, "x.log"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if later, err := w.Remove(ctx); later || err != nil {
+		t.Fatal(later, err)
+	}
+	if _, err := os.Stat(filepath.Dir(tree)); err == nil {
+		t.Error("the empty folder for worktrees is still there")
+	}
+	if got := testkit.GitDo(t, main, "branch", "--format=%(refname:short)"); got != "main" {
+		t.Errorf("branches: %s", got)
+	}
+	if read(t, main, "new.txt") != "x\n" || read(t, main, "scratch.txt") != "mine" {
+		t.Error("files are wrong")
+	}
+}
+
+func TestMergeConflictChangesNothing(t *testing.T) {
+	t.Parallel()
+	main, tree := testkit.TestRepo(t)
+	commit(t, tree, "a.txt", "theirs\n")
+	commit(t, main, "a.txt", "ours\n")
+	before := state(t, main) + state(t, tree)
+	err := looked(t, tree, discover.Snapshot{}).Merge(context.Background(), "main")
+	if err == nil || !strings.Contains(err.Error(), "    a.txt\n") || !strings.Contains(err.Error(), "git merge main") {
+		t.Errorf("err = %v", err)
+	}
+	if after := state(t, main) + state(t, tree); after != before || InProgress(git.Open(main)) != "" {
+		t.Errorf("before:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+func TestMergeRefuses(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	main, tree := testkit.TestRepo(t)
+	commit(t, tree, "new.txt", "x\n")
+	try := func(want string) {
+		t.Helper()
+		before := state(t, main)
+		if err := looked(t, tree, discover.Snapshot{}).Merge(ctx, "main"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+		if state(t, main) != before {
+			t.Error("something changed")
+		}
+	}
+	testkit.Put(t, filepath.Join(main, "a.txt"), "changed\n")
+	try("uncommitted changes")
+	testkit.GitDo(t, main, "checkout", "-q", "a.txt")
+	testkit.Put(t, filepath.Join(main, "new.txt"), "in the way\n")
+	try("new.txt")
+	if read(t, main, "new.txt") != "in the way\n" {
+		t.Error("overwrote a file")
+	}
+	_ = os.Remove(filepath.Join(main, "new.txt"))
+	testkit.Put(t, filepath.Join(main, ".git", "hooks", "pre-merge-commit"), "#!/bin/sh\necho no >&2\nexit 1\n")
+	try("no")
+	_ = os.Remove(filepath.Join(main, ".git", "hooks", "pre-merge-commit"))
+	testkit.GitDo(t, main, "switch", "-qc", "other")
+	try("git switch main")
+}
+
+func TestMergeWhereTheBaseIsOpen(t *testing.T) {
+	t.Parallel()
+	main, tree := testkit.TestRepo(t)
+	second := filepath.Join(filepath.Dir(tree), "second")
+	testkit.GitDo(t, main, "worktree", "add", "-q", "-b", "second", second, "feat/login")
+	head := commit(t, second, "s.txt", "s\n")
+	testkit.GitDo(t, main, "config", git.BaseConfig("second"), "feat/login")
+	w := looked(t, second, discover.Snapshot{})
+	base := w.Tree.BaseName(context.Background())
+	if base != "feat/login" {
+		t.Fatalf("base = %s", base)
+	}
+	if err := w.Merge(context.Background(), base); err != nil {
+		t.Fatal(err)
+	}
+	testkit.GitDo(t, tree, "merge-base", "--is-ancestor", head, "HEAD")
+	// When that branch is gone, it is the default one again.
+	testkit.GitDo(t, main, "config", git.BaseConfig("second"), "gone")
+	if base := w.Tree.BaseName(context.Background()); base != "main" {
+		t.Errorf("base = %s", base)
+	}
+}
+
+func TestLanded(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	main, tree := testkit.TestRepo(t)
+	try := func(want string) {
+		t.Helper()
+		in, copied := Landed(ctx, main, testkit.GitDo(t, tree, "rev-parse", "HEAD"), "main")
+		got := in
+		if copied {
+			got += " copied"
+		}
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	try("main")
+	commit(t, tree, "b.txt", "1\n")
+	commit(t, tree, "c.txt", "2\n")
+	try("")
+	commit(t, main, "other.txt", "o\n")
+	// Part of it is not enough.
+	testkit.GitDo(t, main, "cherry-pick", "feat/login~1")
+	try("")
+	testkit.GitDo(t, main, "cherry-pick", "feat/login")
+	try("main copied")
+	testkit.GitDo(t, main, "reset", "-q", "--hard", "HEAD~2")
+	testkit.GitDo(t, main, "merge", "-q", "--squash", "feat/login")
+	testkit.GitDo(t, main, "commit", "-qm", "all at once")
+	try("main copied")
+	commit(t, tree, "d.txt", "3\n")
+	try("")
+	// Commits that cancel out look like any empty commit.
+	testkit.GitDo(t, tree, "reset", "-q", "--hard", "main")
+	commit(t, tree, "e.txt", "e\n")
+	testkit.GitDo(t, tree, "revert", "--no-edit", "HEAD")
+	testkit.GitDo(t, main, "commit", "-q", "--allow-empty", "-m", "empty")
+	try("")
+	// On origin only.
+	testkit.GitDo(t, main, "update-ref", "refs/remotes/origin/main", "feat/login")
+	try("origin/main")
+}
+
+func TestInspectRefuses(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	main, tree := testkit.TestRepo(t)
+	try := func(dir, want string, snap discover.Snapshot) {
+		t.Helper()
+		if _, err := Inspect(ctx, snap, git.Open(dir)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+	try(main, "main checkout", discover.Snapshot{})
+	try(tree, "psmux broke", discover.Snapshot{Incomplete: true, Warnings: []string{"psmux broke"}})
+	testkit.GitDo(t, main, "worktree", "lock", "--reason", "on a stick", tree)
+	try(tree, "locked (on a stick)", discover.Snapshot{})
+	testkit.GitDo(t, main, "worktree", "unlock", tree)
+	inner := filepath.Join(tree, "inner")
+	testkit.GitDo(t, main, "worktree", "add", "-q", "-b", "inner", inner)
+	try(tree, "another worktree", discover.Snapshot{})
+	testkit.GitDo(t, main, "worktree", "remove", inner)
+	testkit.Put(t, filepath.Join(git.Open(tree).GitDir, "modules", "sub", "HEAD"), "")
+	try(tree, "submodules", discover.Snapshot{})
+}
+
+func TestWhatBelongsToAWorktree(t *testing.T) {
+	t.Parallel()
+	main, tree := testkit.TestRepo(t)
+	testkit.GitDo(t, main, "config", SessionConfig("feat/login"), SessionRef{Server: "dev", Name: "made"}.String())
+	pane := func(server, session string, window int, path string) *psmux.Pane {
+		return &psmux.Pane{Server: server, Session: session, Window: window, Path: path}
+	}
+	sub := filepath.Join(tree, "web")
+	snap := discover.Snapshot{Panes: []*psmux.Pane{
+		pane("dev", "made", 0, tree), pane("dev", "made", 1, `C:\`), // made by taskmux new
+		pane("", "byhand", 0, sub), pane("", "byhand", 1, tree), // nothing elsewhere
+		pane("", "made", 0, main), pane("", "work", 0, main), // same name on another server
+	}}
+	w := looked(t, tree, snap)
+	if want := []SessionRef{{Server: "dev", Name: "made"}, {Server: "", Name: "byhand"}}; !slices.Equal(w.Ends, want) || len(w.Others) != 0 {
+		t.Errorf("ends %v, others %v", w.Ends, w.Others)
+	}
+	if err := w.Blocked(false); err != nil {
+		t.Error(err)
+	}
+	visit := pane("", "work", 1, sub)
+	snap.Panes = append(snap.Panes, visit)
+	w = looked(t, tree, snap)
+	if len(w.Ends) != 2 || len(w.Others) != 1 || w.Blocked(true) == nil {
+		t.Errorf("a visiting pane: ends %v, others %v, %v", w.Ends, w.Others, w.Blocked(true))
+	}
+}
+
+func TestBusyAgentsBlock(t *testing.T) {
+	t.Parallel()
+	_, tree := testkit.TestRepo(t)
+	p := &psmux.Pane{Session: "s", Path: tree}
+	for _, c := range []struct {
+		status           session.Status
+		pane             *psmux.Pane
+		cwd              string
+		finish, dropping bool // allowed
+	}{
+		{session.Idle, p, tree, true, true},
+		{session.Ready, p, filepath.Join(tree, "web"), true, true},
+		{session.Working, p, tree, false, true},
+		{session.NeedsYou, p, tree, false, true},
+		{session.Unknown, p, tree, false, true},
+		{session.Idle, nil, tree, false, false}, // in the desktop app
+		{session.Working, nil, tree + "-other", true, true},
+	} {
+		s := &session.Session{Agent: "claude", ID: "a", Status: c.status, Pane: c.pane, Cwd: c.cwd}
+		w := looked(t, tree, discover.Snapshot{Sessions: []*session.Session{s}, Panes: []*psmux.Pane{p}})
+		if got := w.Blocked(false) == nil; got != c.finish {
+			t.Errorf("%v: finish %v", c, w.Blocked(false))
+		}
+		if got := w.Blocked(true) == nil; got != c.dropping {
+			t.Errorf("%v: drop %v", c, w.Blocked(true))
+		}
+	}
+}
+
+func TestOwnFolderBlocks(t *testing.T) {
+	_, tree := testkit.TestRepo(t)
+	for _, k := range []string{"TMUX", "PSMUX_SESSION", "PSMUX_POPUP"} {
+		t.Setenv(k, "")
+	}
+	t.Chdir(filepath.Join(tree, "web"))
+	snap := discover.Snapshot{Panes: []*psmux.Pane{{Session: "s", Path: tree}}}
+	if w := looked(t, tree, snap); w.Blocked(true) == nil || w.Inside {
+		t.Error("a terminal in the folder must block it")
+	}
+	t.Setenv("TMUX", "/tmp/psmux-1/default,1,0")
+	t.Setenv("PSMUX_SESSION", "s")
+	if w := looked(t, tree, snap); w.Blocked(true) != nil || !w.Inside {
+		t.Error("its own session must not block it")
+	}
+}
+
+func TestRemoveKeepsWhatIsNew(t *testing.T) {
+	t.Setenv("TASKMUX_DATA", t.TempDir())
+	ctx := context.Background()
+	main, tree := testkit.TestRepo(t)
+	t.Chdir(main)
+	testkit.Put(t, filepath.Join(tree, "known.txt"), "k")
+	j := looked(t, tree, discover.Snapshot{}).Job()
+	testkit.Put(t, filepath.Join(tree, "late.txt"), "l")
+	if err := j.Run(ctx); err == nil || read(t, tree, "late.txt") != "l" {
+		t.Errorf("a new file was lost: %v", err)
+	}
+	_ = os.Remove(filepath.Join(tree, "late.txt"))
+	testkit.GitDo(t, tree, "commit", "-q", "--allow-empty", "-m", "late")
+	if err := j.Run(ctx); err == nil || read(t, tree, "known.txt") != "k" {
+		t.Errorf("a new commit was lost: %v", err)
+	}
+	// Dropping what you agreed to is fine, and links are not followed.
+	j = looked(t, tree, discover.Snapshot{}).Job()
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(tree, "x.log"), filepath.Join(main, "web")).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	f, err := os.Open(filepath.Join(tree, "known.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Run(ctx); err == nil || read(t, tree, "a.txt") == "missing" || !strings.Contains(testkit.GitDo(t, main, "branch"), "feat/login") {
+		t.Errorf("a folder in use: %v", err)
+	}
+	f.Close()
+	if err := j.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, main, "web", "b.txt") != "b\n" {
+		t.Error("deleted files behind a link")
+	}
+	if got := read(t, os.Getenv("TASKMUX_DATA"), "removed.txt"); !strings.Contains(got, "  "+j.Head[:12]+"  feat/login  ") {
+		t.Errorf("log: %q", got)
+	}
+	if err := j.Run(ctx); err == nil {
+		t.Error("the second time there is nothing to remove")
+	}
+}
+
+func TestOnlyHere(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	main, tree := testkit.TestRepo(t)
+	commit(t, tree, "b.txt", "1\n")
+	commit(t, tree, "c.txt", "2\n")
+	count := func(want int) {
+		t.Helper()
+		if got, err := looked(t, tree, discover.Snapshot{}).OnlyHere(ctx); err != nil || len(got) != want {
+			t.Errorf("got %q, %v, want %d", got, err, want)
+		}
+	}
+	count(2)
+	testkit.GitDo(t, main, "branch", "copy", "feat/login~1")
+	count(1)
+	testkit.GitDo(t, main, "update-ref", "refs/remotes/origin/feat/login", "feat/login")
+	count(0)
+	testkit.GitDo(t, tree, "switch", "-q", "--detach")
+	commit(t, tree, "d.txt", "3\n")
+	count(1)
+}
+
+func TestCleanable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	main, tree := testkit.TestRepo(t)
+	try := func(want string, lost int) {
+		t.Helper()
+		_, reason, commits, err := Cleanable(ctx, discover.Snapshot{}, git.Open(tree))
+		if err != nil {
+			reason = "kept: " + err.Error()
+		}
+		if reason != want || len(commits) != lost {
+			t.Errorf("got %q and %q, want %q", reason, commits, want)
+		}
+	}
+	try("kept: nothing was committed on it yet", 0)
+	commit(t, tree, "b.txt", "1\n")
+	try("kept: 1 commit not in main", 0)
+	testkit.Put(t, filepath.Join(tree, "c.txt"), "")
+	try("kept: 1 file with uncommitted changes", 0)
+	_ = os.Remove(filepath.Join(tree, "c.txt"))
+	// Pushed, and deleted there.
+	testkit.GitDo(t, main, "remote", "add", "origin", "nowhere")
+	testkit.GitDo(t, main, "config", "branch.feat/login.remote", "origin")
+	testkit.GitDo(t, main, "config", "branch.feat/login.merge", "refs/heads/feat/login")
+	try("its branch on origin was deleted, but its changes were not found in main", 1)
+	testkit.GitDo(t, main, "merge", "-q", "--squash", "feat/login")
+	testkit.GitDo(t, main, "commit", "-qm", "s")
+	try("its changes are in main, in other commits", 0)
+	testkit.GitDo(t, main, "reset", "-q", "--hard", "HEAD~1")
+	testkit.GitDo(t, main, "merge", "-q", "--ff-only", "feat/login")
+	try("merged into main", 0)
+}
+
+func TestNextPane(t *testing.T) {
+	t.Parallel()
+	main, tree := testkit.TestRepo(t)
+	j := CleanupJob{Main: main, Root: tree, Sessions: []SessionRef{{Server: "", Name: "old"}}}
+	a := &psmux.Pane{Session: "a", Path: `C:\`, Active: true}
+	b := &psmux.Pane{Session: "b", Path: filepath.Join(main, "web")}
+	c := &psmux.Pane{Session: "b", Window: 1, Path: main, Active: true}
+	old := &psmux.Pane{Session: "old", Path: main, Active: true}
+	if got := NextPane([]*psmux.Pane{old, a, b, c}, j); got != c {
+		t.Errorf("got %+v", got)
+	}
+	if got := NextPane([]*psmux.Pane{old}, j); got != nil {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestCleanupProblemIsShownWhileItMatters(t *testing.T) {
+	t.Setenv("TASKMUX_DATA", t.TempDir())
+	root := filepath.Join(t.TempDir(), "tree [1]")
+	testkit.Put(t, filepath.Join(root, "x"), "")
+	discover.NoteCleanup(root, os.ErrPermission)
+	if got := discover.CleanupProblem(); !strings.Contains(got, "permission") {
+		t.Errorf("got %q", got)
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	_ = os.Chtimes(discover.CleanupFile(), old, old)
+	if got := discover.CleanupProblem(); got != "" {
+		t.Errorf("after a day: %q", got)
+	}
+	discover.NoteCleanup(root, os.ErrPermission)
+	if err := os.Rename(root, root+".removing-1"); err != nil {
+		t.Fatal(err)
+	}
+	if discover.CleanupProblem() == "" {
+		t.Error("half a folder is left, and nothing says so")
+	}
+	discover.NoteCleanup(root, nil)
+	if got := discover.CleanupProblem(); got != "" {
+		t.Errorf("solved, but got %q", got)
+	}
+}
+
+func TestPullRequestPage(t *testing.T) {
+	t.Parallel()
+	for _, c := range [][4]string{
+		{"git@github.com:o/r.git", "git@github.com:o/r.git", "feat/x", "https://github.com/o/r/compare/main...feat/x?expand=1"},
+		{"https://github.com/o/r", "https://github.com/o/r", "fix#1 &a", "https://github.com/o/r/compare/main...fix%231%20&a?expand=1"},
+		{"https://github.com/o/r.git", "ssh://git@github.com/me/r.git", "x", "https://github.com/o/r/compare/main...me:x?expand=1"},
+		{"https://user@github.com/o/r.x.git", "https://user@github.com/o/r.x.git", "x", "https://github.com/o/r.x/compare/main...x?expand=1"},
+		{"https://gitlab.com/o/r.git", "https://gitlab.com/o/r.git", "x", ""},
+		{"https://evil.example/github.com/o/r", "https://evil.example/github.com/o/r", "x", ""},
+		{`C:\repos\r`, `C:\repos\r`, "x", ""},
+	} {
+		if got := PullRequestPage(c[0], c[1], "main", c[2]); got != c[3] {
+			t.Errorf("%s: got %q, want %q", c[0], got, c[3])
+		}
+	}
+}

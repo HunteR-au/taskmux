@@ -6,6 +6,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"taskmux/internal/agent/discover"
+	"taskmux/internal/agent/report"
+	"taskmux/internal/session"
+	"taskmux/internal/testkit"
 )
 
 func TestLook(t *testing.T) {
@@ -28,9 +33,9 @@ func TestLook(t *testing.T) {
 		{"gemini", "working", "", "Settings\n a menu", "unsure"},
 		{"gemini", "working", "waiting", "output of a tool", "agrees"}, // the prompt that was seen is gone
 		// Old text far above the bottom does not count.
-		{"cursor", "working", "", "Run this command?\n Run (y)\n" + strings.Repeat(box, screenLines), "unsure"},
+		{"cursor", "working", "", "Run this command?\n Run (y)\n" + strings.Repeat(box, discover.ScreenLines), "unsure"},
 	} {
-		state, reason, sure := screens[c.agent].look(c.reported, c.seen, c.screen)
+		state, reason, sure := discover.Screens[c.agent].Look(c.reported, c.seen, c.screen)
 		got := strings.TrimSpace(state + " " + reason)
 		if !sure {
 			got = "unsure"
@@ -44,32 +49,32 @@ func TestLook(t *testing.T) {
 }
 
 func TestScreenIsNotedUntilTheNextReport(t *testing.T) {
-	dir := testData(t)
+	dir := testkit.TestData(t)
 	sendHook(t, "cursor", "beforeSubmitPrompt", `{"conversation_id":"a"}`, 1)
 	files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json"))
 	if len(files) != 1 {
 		t.Fatal(files)
 	}
-	r, err := readRecord(files[0])
+	r, err := report.ReadRecord(files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !noteScreen(files[0], r, "waiting", permissionPrompt, t0.Add(time.Minute)) {
+	if !discover.NoteScreen(files[0], r, "waiting", report.PermissionPrompt, t0.Add(time.Minute)) {
 		t.Fatal("not stored")
 	}
-	s := collectReported()[0]
-	if s.Status != NeedsYou || !s.seen || s.StatusText() != "~ "+permissionPrompt && s.StatusText() != "~"+permissionPrompt {
+	s := report.CollectReported()[0]
+	if s.Status != session.NeedsYou || !s.Seen || s.StatusText() != "~ "+report.PermissionPrompt && s.StatusText() != "~"+report.PermissionPrompt {
 		t.Errorf("status = %v %q", s.Status, s.StatusText())
 	}
-	if noted, _ := readRecord(files[0]); noteScreen(files[0], noted, "waiting", permissionPrompt, t0.Add(2*time.Minute)) {
+	if noted, _ := report.ReadRecord(files[0]); discover.NoteScreen(files[0], noted, "waiting", report.PermissionPrompt, t0.Add(2*time.Minute)) {
 		t.Error("the same thing again must not restart its clock")
 	}
 	sendHook(t, "cursor", "stop", `{"conversation_id":"a"}`, 2)
-	if noteScreen(files[0], r, "working", "", t0) {
+	if discover.NoteScreen(files[0], r, "working", "", t0) {
 		t.Error("a look from before the last report must be dropped")
 	}
-	if s := collectReported()[0]; s.Status != Idle || s.seen {
-		t.Errorf("after a report: %v, seen %v", s.Status, s.seen)
+	if s := report.CollectReported()[0]; s.Status != session.Idle || s.Seen {
+		t.Errorf("after a report: %v, seen %v", s.Status, s.Seen)
 	}
 	_ = os.Remove(files[0])
 }

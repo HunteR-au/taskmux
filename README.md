@@ -296,6 +296,27 @@ Settings for new worktrees are under [Start work](#start-work). Hide rules, the 
 - **Colours:** `#ff7b72`, a terminal colour number (0-255), a name such as `red` or `bright-red`, or `none` for the terminal's own.
 - An open window picks up changes by itself. Set `NO_COLOR` to turn all colours off.
 
+## Code layout
+
+`main.go` reads the command line. The rest is under `internal/`:
+
+| Folder | What it holds |
+|---|---|
+| `session` | What an agent session is |
+| `config` | `~/.taskmux.json`, and the filtering and hiding of the list |
+| `agent/names` | Which agents exist, and how their processes are recognized |
+| `agent/discover` | Finds what is running and whether it needs you |
+| `agent/report` | What agents tell about themselves through hooks and plugins |
+| `agent/connect` | `taskmux setup`: installs those hooks and plugins |
+| `agent/doctor` | `taskmux doctor` |
+| `worktree` | Start, review and finish work |
+| `ui` | The interactive list and the dock (`ui/style`: colours and table cells) |
+| `git`, `psmux` | Running those two programs |
+| `platform` | Windows calls and other small helpers |
+| `testkit` | Helpers that the tests of several folders share |
+
+Tests sit beside the code they test. The ones at the top level cover several folders together.
+
 ## Test
 
 ```powershell

@@ -8,18 +8,22 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"taskmux/internal/agent/connect"
+	"taskmux/internal/agent/report"
+	"taskmux/internal/testkit"
 )
 
 // send passes one hook call to saveHook, as if this test were the agent.
 func sendHook(t *testing.T, agent, event, input string, at int64) {
 	t.Helper()
-	if err := saveHook(agent, event, strings.NewReader(input), uint32(os.Getpid()), at, t0.Add(time.Duration(at)*time.Second)); err != nil {
+	if err := report.SaveHook(agent, event, strings.NewReader(input), uint32(os.Getpid()), at, t0.Add(time.Duration(at)*time.Second)); err != nil {
 		t.Fatalf("%s %s: %v", agent, event, err)
 	}
 }
 
 func onlyRow() string {
-	got := collectReported()
+	got := report.CollectReported()
 	if len(got) == 0 {
 		return "none"
 	}
@@ -69,7 +73,7 @@ func TestHookEvents(t *testing.T) {
 		},
 	} {
 		t.Run(agent, func(t *testing.T) {
-			testData(t)
+			testkit.TestData(t)
 			for i, s := range steps {
 				sendHook(t, agent, s.event, s.input, int64(i+1))
 				if got := onlyRow(); got != s.want {
@@ -81,14 +85,14 @@ func TestHookEvents(t *testing.T) {
 }
 
 func TestLateHookIsIgnored(t *testing.T) {
-	dir := testData(t)
+	dir := testkit.TestData(t)
 	sendHook(t, "gemini", "AfterAgent", `{"session_id":"a","cwd":"C:\\x"}`, 10)
 	sendHook(t, "gemini", "AfterTool", `{"session_id":"a"}`, 9)
-	if got := onlyRow(); got != "a idle" || collectReported()[0].Cwd != `C:\x` {
+	if got := onlyRow(); got != "a idle" || report.CollectReported()[0].Cwd != `C:\x` {
 		t.Errorf("got %q", got)
 	}
 	for _, bad := range []string{`{"session_id":"../../x"}`, `{`, ``} {
-		if err := saveHook("gemini", "AfterTool", strings.NewReader(bad), uint32(os.Getpid()), 11, t0); err == nil {
+		if err := report.SaveHook("gemini", "AfterTool", strings.NewReader(bad), uint32(os.Getpid()), 11, t0); err == nil {
 			t.Errorf("%s: want an error", bad)
 		}
 	}
@@ -98,7 +102,7 @@ func TestLateHookIsIgnored(t *testing.T) {
 }
 
 func TestHookAnswers(t *testing.T) {
-	testData(t)
+	testkit.TestData(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +122,7 @@ func TestHookAnswers(t *testing.T) {
 }
 
 func TestPiPlugin(t *testing.T) {
-	runPluginTest(t, piPlugin, "plugins/pi_test.mjs", 9)
+	runPluginTest(t, connect.PiPlugin, "internal/agent/connect/plugins/pi_test.mjs", 9)
 }
 
 func runPluginTest(t *testing.T, plugin, script string, want int) {
@@ -127,13 +131,13 @@ func runPluginTest(t *testing.T, plugin, script string, want int) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	data := testData(t)
+	data := testkit.TestData(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "plugin.mjs")
-	if err := os.WriteFile(file, []byte(pluginFor(plugin, exe)), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(connect.PluginFor(plugin, exe)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(node, script, file, data)

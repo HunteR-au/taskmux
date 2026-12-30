@@ -12,11 +12,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/term"
+	"taskmux/internal/agent/connect"
+	"taskmux/internal/agent/discover"
+	"taskmux/internal/agent/doctor"
+	"taskmux/internal/agent/report"
+	"taskmux/internal/config"
+	"taskmux/internal/platform"
+	"taskmux/internal/psmux"
+	"taskmux/internal/session"
+	"taskmux/internal/ui"
+	"taskmux/internal/worktree"
 )
 
 const usage = `taskmux - see which coding agents need you
@@ -66,7 +75,7 @@ Options:
 `
 
 func main() {
-	restore := keepInput(os.Stdin)
+	restore := platform.KeepInput(os.Stdin)
 	err := run(os.Args[1:])
 	restore()
 	if err != nil {
@@ -89,37 +98,37 @@ func run(args []string) error {
 	case "pick":
 		return runPick(args)
 	case "dock":
-		return runDock(args)
+		return ui.RunDock(args)
 	case "dock-list": // the two panes of the dock
-		return runDockList(args)
+		return ui.RunDockList(args)
 	case "dock-view":
-		return runDockView(args)
+		return ui.RunDockView(args)
 	case "go":
 		return runGo(args)
 	case "new":
-		return runNew(args)
+		return worktree.RunNew(args)
 	case "finish":
-		return runFinish(args)
+		return worktree.RunFinish(args)
 	case "drop":
-		return runDrop(args)
+		return worktree.RunDrop(args)
 	case "clean":
-		return runClean(args)
+		return worktree.RunClean(args)
 	case "cleanup": // finishes the job when a session ends itself
-		return runCleanup(args)
+		return worktree.RunCleanup(args)
 	case "pane": // runs in the panes that new makes
-		return runPane(args)
+		return worktree.RunPane(args)
 	case "diff":
-		return runDiff(args)
+		return worktree.RunDiff(args)
 	case "hide":
 		return runHide(args)
 	case "unhide":
 		return runUnhide(args)
 	case "report":
-		return runReport(args, os.Stdin)
+		return report.RunReport(args, os.Stdin)
 	case "setup":
-		return runSetup(args)
+		return connect.RunSetup(args)
 	case "doctor":
-		return runDoctor(args)
+		return doctor.RunDoctor(args)
 	case "rules":
 		return runRules(args)
 	case "help":
@@ -129,107 +138,52 @@ func run(args []string) error {
 }
 
 func runPick(args []string) error {
-	cfg, f, older, err := parseListArgs(args)
+	cfg, f, older, err := ui.ParseListArgs(args)
 	if err != nil {
 		return err
 	}
-	return (&model{cfg: cfg, filter: f, older: older, pick: true}).run()
+	return (&ui.Model{Cfg: cfg, Filter: f, Older: older, Pick: true}).Run()
 }
 
-func newFlags() *flag.FlagSet {
-	fs := flag.NewFlagSet("taskmux", flag.ContinueOnError)
-	fs.SetOutput(new(strings.Builder)) // main prints errors and usage
-	return fs
-}
-
-// parseListArgs reads the options that ui, dock and pick share.
-func parseListArgs(args []string) (cfg *Config, f Filter, older string, err error) {
-	cfg, f, older, asJSON, err := parseListOptions(args)
-	if err == nil && asJSON {
-		err = errors.New("--json works only with the printed list")
-	}
-	return cfg, f, older, err
-}
-
-func parseListOptions(args []string) (cfg *Config, f Filter, olderThan string, asJSON bool, err error) {
-	fs := newFlags()
-	fs.BoolVar(&f.All, "all", false, "")
-	fs.BoolVar(&f.Psmux, "psmux", false, "")
-	agents := fs.String("agent", "", "")
-	older := fs.String("older-than", "", "")
-	fs.BoolVar(&asJSON, "json", false, "")
-	if err := fs.Parse(args); err != nil {
-		return nil, f, "", false, err
-	}
-	if fs.NArg() > 0 {
-		return nil, f, "", false, fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
-	for _, a := range strings.Split(*agents, ",") {
-		if a = strings.TrimSpace(a); a != "" {
-			f.Agents = append(f.Agents, a)
-		}
-	}
-	if *older != "" {
-		if _, err := parseAge(*older); err != nil {
-			return nil, f, "", false, err
-		}
-	}
-	cfg, err = loadWithCutoff(*older)
-	return cfg, f, *older, asJSON, err
-}
-
-func runList(ui bool, args []string) error {
-	if ui {
-		cfg, f, older, err := parseListArgs(args)
+func runList(interactive bool, args []string) error {
+	if interactive {
+		cfg, f, older, err := ui.ParseListArgs(args)
 		if err != nil {
 			return err
 		}
-		return (&model{cfg: cfg, filter: f, older: older}).run()
+		return (&ui.Model{Cfg: cfg, Filter: f, Older: older}).Run()
 	}
-	cfg, f, _, asJSON, err := parseListOptions(args)
+	cfg, f, _, asJSON, err := ui.ParseListOptions(args)
 	if err != nil {
 		return err
 	}
 
-	snap := collect(context.Background())
+	snap := discover.Collect(context.Background())
 	for _, w := range snap.Warnings {
 		fmt.Fprintln(os.Stderr, "taskmux: warning:", w)
 	}
-	if snap.failed() {
+	if snap.Failed() {
 		return errors.New("could not read any agent, so the list would be misleading")
 	}
 	now := time.Now()
-	l := buildListing(snap.rows(), cfg, f, now)
+	l := config.BuildListing(snap.Rows(), cfg, f, now)
 	select {
-	case <-counts.update(l.Rows()):
+	case <-session.Counts.Update(l.Rows()):
 	case <-time.After(3 * time.Second): // a large repo; the list matters more
 	}
-	counts.fill(l.Rows())
+	session.Counts.Fill(l.Rows())
 	if asJSON {
 		return printJSON(l)
 	}
-	width := pipeWidth
+	width := ui.PipeWidth
 	if w, _, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 1 {
 		width = w - 1 // a full last column makes some terminals break the line
 	}
-	_, err = lipgloss.Println(renderList(l, width, f.All, now))
+	_, err = lipgloss.Println(ui.RenderList(l, width, f.All, now))
 	return err
 }
 
-// loadWithCutoff loads the config for showing a list, with --older-than taking
-// precedence.
-func loadWithCutoff(older string) (*Config, error) {
-	cfg, err := loadConfig()
-	if err == nil && older != "" {
-		err = cfg.setCutoff(older)
-	}
-	if err == nil {
-		useColors(cfg.Colors)
-	}
-	return cfg, err
-}
-
-func printJSON(l Listing) error {
+func printJSON(l config.Listing) error {
 	type row struct {
 		Agent     string `json:"agent"`
 		SessionID string `json:"session_id"`
@@ -253,7 +207,7 @@ func printJSON(l Listing) error {
 	}
 	rows := []row{}
 	for _, s := range l.Rows() {
-		r := row{Agent: s.Agent, SessionID: s.ID, Name: s.Name, Model: s.Model, Status: strings.ReplaceAll(s.Status.String(), " ", "_"), Reason: s.Reason, Seen: s.seen, Cwd: s.Cwd, PID: s.PID, Host: s.Host, HiddenBy: s.Hidden}
+		r := row{Agent: s.Agent, SessionID: s.ID, Name: s.Name, Model: s.Model, Status: strings.ReplaceAll(s.Status.String(), " ", "_"), Reason: s.Reason, Seen: s.Seen, Cwd: s.Cwd, PID: s.PID, Host: s.Host, HiddenBy: s.Hidden}
 		if !s.Since.IsZero() {
 			r.Since = s.Since.UTC().Format(time.RFC3339)
 		}
@@ -261,7 +215,7 @@ func printJSON(l Listing) error {
 			r.Pane, r.Server = s.Pane.Target(), s.Pane.Server
 		}
 		if s.Tree != nil {
-			r.Repo, r.Branch, r.Added, r.Deleted = s.Tree.repo(), s.Tree.Branch, s.Changes.added, s.Changes.deleted
+			r.Repo, r.Branch, r.Added, r.Deleted = s.Tree.Repo(), s.Tree.Branch, s.Changes.Added, s.Changes.Deleted
 			if s.Tree.Linked {
 				r.Worktree = s.Tree.Root
 			}
@@ -274,46 +228,8 @@ func printJSON(l Listing) error {
 	return enc.Encode(rows)
 }
 
-// findSession accepts a full name, a branch or the start of an ID.
-func findSession(sessions []*Session, target string) (*Session, error) {
-	var found []*Session
-	for _, s := range sessions {
-		if strings.EqualFold(s.Name, target) || s.ID == target || s.Key() == target ||
-			(len(target) >= 4 && strings.HasPrefix(s.ID, target)) {
-			found = append(found, s)
-		}
-	}
-	if len(found) == 0 {
-		for _, s := range sessions {
-			if s.Branch() == target && target != "" {
-				found = append(found, s)
-			}
-		}
-	}
-	switch len(found) {
-	case 0:
-		return nil, fmt.Errorf("no session named %q", target)
-	case 1:
-		return found[0], nil
-	}
-	var ids []string
-	for _, s := range found {
-		ids = append(ids, s.ID)
-	}
-	return nil, fmt.Errorf("%q matches %d sessions; use an ID: %s", target, len(found), strings.Join(ids, ", "))
-}
-
-// liveSessions is for commands that need a session to act on.
-func liveSessions(ctx context.Context) (Snapshot, error) {
-	snap := collect(ctx)
-	if snap.failed() {
-		return snap, errors.New(strings.Join(snap.Warnings, "; "))
-	}
-	return snap, nil
-}
-
 func runGo(args []string) error {
-	fs := newFlags()
+	fs := platform.NewFlags()
 	next := fs.Bool("next", false, "")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -322,118 +238,55 @@ func runGo(args []string) error {
 		return errors.New("use: taskmux go <name|id>, or taskmux go --next")
 	}
 	ctx := context.Background()
-	snap, err := liveSessions(ctx)
+	snap, err := discover.LiveSessions(ctx)
 	if err != nil {
 		return err
 	}
-	var s *Session
+	var s *session.Session
 	if *next {
-		cfg, err := loadConfig()
+		cfg, err := config.LoadConfig()
 		if err != nil {
 			return err
 		}
-		if s = nextWaiting(buildListing(snap.rows(), cfg, Filter{Psmux: true}, time.Now())); s == nil {
+		if s = ui.NextWaiting(config.BuildListing(snap.Rows(), cfg, config.Filter{Psmux: true}, time.Now())); s == nil {
 			return errors.New("no agent in psmux needs you or is ready")
 		}
-	} else if s, err = findSession(snap.rows(), fs.Arg(0)); err != nil {
+	} else if s, err = discover.FindSession(snap.Rows(), fs.Arg(0)); err != nil {
 		return err
 	}
 	// Typed in a psmux pane, "go" means this window. From elsewhere it means
 	// the window used last.
-	_, err = goTo(ctx, s, snap.Clients, thisWindow(snap.Clients), false)
-	if errors.Is(err, errNoClient) {
-		return fmt.Errorf("%w; attach with: psmux %s", err, strings.Join(psmuxArgs(s.Pane.Server, []string{"attach", "-t", s.Pane.Session}), " "))
+	_, err = ui.GoTo(ctx, s, snap.Clients, psmux.ThisWindow(snap.Clients), false)
+	if errors.Is(err, ui.ErrNoClient) {
+		return fmt.Errorf("%w; attach with: psmux %s", err, strings.Join(psmux.Args(s.Pane.Server, []string{"attach", "-t", s.Pane.Session}), " "))
 	}
 	return err
 }
 
-// nextWaiting is the session that has needed you longest, or else has been
-// ready longest.
-func nextWaiting(l Listing) *Session {
-	for _, g := range l.Groups { // in that order
-		if g.Status == NeedsYou || g.Status == Ready {
-			return g.Rows[0]
-		}
-	}
-	return nil
-}
-
-var errNotSwitched = errors.New("psmux did not switch the window; try again")
-
-var errNoClient = errors.New("no psmux window is open to switch")
-
-func notInPane(s *Session) error {
-	where := "is not in a psmux pane"
-	if s.Status == NoAgent {
-		where = "has no agent and no psmux pane; it is in " + s.Cwd
-	}
-	if s.Host != "" {
-		where = "is a " + s.Host + " session, not in a psmux pane"
-	}
-	return fmt.Errorf("%s %s", s.Label(), where)
-}
-
-// goTo switches a psmux window to the session's pane.
-func goTo(ctx context.Context, s *Session, clients []Client, chosen string, skipOwn bool) (Client, error) {
-	if s.Pane == nil {
-		return Client{}, notInPane(s)
-	}
-	server, session, in := ownClient()
-	var c Client
-	for range 2 {
-		// Ask again which session each window shows: only the server of that
-		// session can switch it, and it changes with every switch.
-		var now []Client
-		var cerr error
-		var wg sync.WaitGroup
-		wg.Go(func() { now, cerr = listClients(ctx, s.Pane.Server) })
-		p, err := currentPane(ctx, s.Pane)
-		wg.Wait()
-		if err != nil {
-			return Client{}, err
-		}
-		if cerr == nil {
-			clients = now
-		}
-		var ok bool
-		if c, ok = chooseClient(clients, p.Server, chosen, server, session, in && skipOwn); !ok {
-			return Client{}, errNoClient
-		}
-		if err := switchClient(ctx, c, p); err != nil {
-			return c, err
-		}
-		if switched(ctx, c, p, 5) {
-			markSeen(s, time.Now())
-			return c, nil
-		}
-	}
-	return c, errNotSwitched
-}
-
 func runHide(args []string) error {
-	var r Rule
-	fs := newFlags()
+	var r config.Rule
+	fs := platform.NewFlags()
 	fs.StringVar(&r.Name, "name", "", "")
 	fs.StringVar(&r.Cwd, "cwd", "", "")
 	fs.StringVar(&r.Agent, "agent", "", "")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() > 1 || (fs.NArg() == 1) == (r != Rule{}) {
+	if fs.NArg() > 1 || (fs.NArg() == 1) == (r != config.Rule{}) {
 		return errors.New("use: taskmux hide <name|id>, or one of --name, --cwd, --agent")
 	}
 	if fs.NArg() == 1 {
-		snap, err := liveSessions(context.Background())
+		snap, err := discover.LiveSessions(context.Background())
 		if err != nil {
 			return err
 		}
-		s, err := findSession(snap.rows(), fs.Arg(0))
+		s, err := discover.FindSession(snap.Rows(), fs.Arg(0))
 		if err != nil {
 			return err
 		}
-		r = Rule{Session: s.Key(), Label: s.Name}
+		r = config.Rule{Session: s.Key(), Label: s.Name}
 	}
-	if !r.valid() {
+	if !r.Valid() {
 		return errors.New("use only one of --name, --cwd, --agent")
 	}
 	if r.Cwd != "" {
@@ -443,7 +296,7 @@ func runHide(args []string) error {
 		}
 		r.Cwd = abs
 	}
-	if _, err := updateConfig(func(c *Config) { c.addRule(r) }); err != nil {
+	if _, err := config.UpdateConfig(func(c *config.Config) { c.AddRule(r) }); err != nil {
 		return err
 	}
 	fmt.Println("Hiding", r)
@@ -455,7 +308,7 @@ func runUnhide(args []string) error {
 		return errors.New("use: taskmux unhide <number>; see taskmux rules")
 	}
 	n, err := strconv.Atoi(args[0])
-	cfg, cerr := loadConfig()
+	cfg, cerr := config.LoadConfig()
 	if cerr != nil {
 		return cerr
 	}
@@ -463,7 +316,7 @@ func runUnhide(args []string) error {
 		return fmt.Errorf("no rule %s; see taskmux rules", args[0])
 	}
 	gone := cfg.Rules[n-1]
-	if _, err := updateConfig(func(c *Config) { c.removeRules(func(r Rule) bool { return r == gone }) }); err != nil {
+	if _, err := config.UpdateConfig(func(c *config.Config) { c.RemoveRules(func(r config.Rule) bool { return r == gone }) }); err != nil {
 		return err
 	}
 	fmt.Println("No longer hiding", gone)
@@ -474,7 +327,7 @@ func runRules(args []string) error {
 	if len(args) > 0 {
 		return errors.New("rules takes no arguments")
 	}
-	cfg, err := loadConfig()
+	cfg, err := config.LoadConfig()
 	if err != nil {
 		return err
 	}
@@ -484,7 +337,7 @@ func runRules(args []string) error {
 	if len(cfg.Rules) == 0 {
 		fmt.Println("No hide rules.")
 	}
-	if cfg.cutoff > 0 {
+	if cfg.Cutoff > 0 {
 		fmt.Printf("Sessions idle over %s are also hidden (idle_cutoff).\n", cfg.IdleCutoff)
 	}
 	return nil

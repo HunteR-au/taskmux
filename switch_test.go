@@ -11,6 +11,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"taskmux/internal/psmux"
+	"taskmux/internal/session"
+	"taskmux/internal/testkit"
+	"taskmux/internal/ui"
 )
 
 // A stand-in for psmux: the test program under the name psmux.exe. It has one
@@ -53,9 +58,9 @@ func fakePort(session string) string {
 
 // useFakePsmux puts it on PATH, with its window on session a. ignore makes it
 // lose that many switches.
-func useFakePsmux(t *testing.T, ignore int) (shown func() string, sessions []*Session) {
+func useFakePsmux(t *testing.T, ignore int) (shown func() string, sessions []*session.Session) {
 	t.Helper()
-	testData(t)
+	testkit.TestData(t)
 	dir := t.TempDir()
 	exe, err := os.Executable()
 	if err != nil {
@@ -68,8 +73,8 @@ func useFakePsmux(t *testing.T, ignore int) (shown func() string, sessions []*Se
 	files := map[string][]byte{"psmux.exe": b, "shown": []byte("a"), "ignore": []byte(strconv.Itoa(ignore))}
 	for i, s := range fakeSessions {
 		files[filepath.Join(".psmux", s+".port")] = []byte(fakePort(s))
-		one := sess(s, Idle, time.Duration(i)*time.Minute)
-		one.Pane = &Pane{Session: s, ID: "%1", WindowID: "@1", PID: uint32(100 + i)}
+		one := sess(s, session.Idle, time.Duration(i)*time.Minute)
+		one.Pane = &psmux.Pane{Session: s, ID: "%1", WindowID: "@1", PID: uint32(100 + i)}
 		sessions = append(sessions, one)
 	}
 	if err := os.Mkdir(filepath.Join(dir, ".psmux"), 0o700); err != nil {
@@ -94,10 +99,10 @@ func useFakePsmux(t *testing.T, ignore int) (shown func() string, sessions []*Se
 func TestSwitchesBetweenRefreshes(t *testing.T) {
 	shown, ss := useFakePsmux(t, 0)
 	m := newModel(t, ss...)
-	m.snap.Clients = []Client{{Name: "tty", Session: "a"}}
+	m.Snap.Clients = []psmux.Client{{Name: "tty", Session: "a"}}
 	for _, i := range []int{1, 2, 0, 2} {
-		msg, ok := m.goTo(ss[i])().(wentMsg)
-		if want := fakeSessions[i]; !ok || msg.err != nil || shown() != want {
+		msg, ok := m.GoTo(ss[i])().(ui.WentMsg)
+		if want := fakeSessions[i]; !ok || msg.Err != nil || shown() != want {
 			t.Fatalf("to %s: shows %s, %+v", want, shown(), msg)
 		}
 	}
@@ -106,9 +111,9 @@ func TestSwitchesBetweenRefreshes(t *testing.T) {
 func TestLastChoiceWins(t *testing.T) {
 	shown, ss := useFakePsmux(t, 0)
 	m := newModel(t, ss...)
-	m.snap.Clients = []Client{{Name: "tty", Session: "a"}}
-	first, last := m.goTo(ss[1]), m.goTo(ss[2])
-	if msg := last(); msg.(wentMsg).err != nil || shown() != "c" {
+	m.Snap.Clients = []psmux.Client{{Name: "tty", Session: "a"}}
+	first, last := m.GoTo(ss[1]), m.GoTo(ss[2])
+	if msg := last(); msg.(ui.WentMsg).Err != nil || shown() != "c" {
 		t.Fatalf("shows %s, %+v", shown(), msg)
 	}
 	if msg := first(); msg != nil || shown() != "c" {
@@ -121,9 +126,9 @@ func TestSwitchThatPsmuxLoses(t *testing.T) {
 		lost  int
 		err   error
 		shown string
-	}{{1, nil, "b"}, {2, errNotSwitched, "a"}} {
+	}{{1, nil, "b"}, {2, ui.ErrNotSwitched, "a"}} {
 		shown, ss := useFakePsmux(t, c.lost)
-		_, err := goTo(context.Background(), ss[1], nil, "", false)
+		_, err := ui.GoTo(context.Background(), ss[1], nil, "", false)
 		if !errors.Is(err, c.err) || shown() != c.shown {
 			t.Errorf("%d lost: shows %s, %v", c.lost, shown(), err)
 		}
