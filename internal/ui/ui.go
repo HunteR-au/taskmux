@@ -845,9 +845,13 @@ func (m *Model) Render() string {
 			it := m.items[i]
 			sel := it.key() == m.Selected
 			if it.session == nil {
-				lines = append(lines, RenderHeader(*it.group, width, m.Cfg.IsFolded(it.group.Status), sel))
+				lines = append(lines, RenderHeader(*it.group, m.Width, m.Cfg.IsFolded(it.group.Status), sel))
 			} else {
-				lines = append(lines, RenderRow(it.session, it.num, width, sel, now, show))
+				row := RenderRow(it.session, it.num, width, sel, now, show)
+				if sel && m.Width > width {
+					row += style.Cell{Width: m.Width - width}.Render(style.Select)
+				}
+				lines = append(lines, row)
 			}
 		}
 	}

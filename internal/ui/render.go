@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	MaxWidth  = 140 // wider than this, the time column drifts too far away
+	MaxWidth  = 140 // of the columns; wider, the time drifts too far away. Bars in the interface go on to the edge
 	PipeWidth = 120
 	minName   = 16
 )

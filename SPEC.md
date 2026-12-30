@@ -88,7 +88,7 @@ Rows are grouped by status under coloured headers with counts, like the referenc
 
 ### Fitting the space
 
-Drop columns in this order as width shrinks: pane, folder, changes, branch, reason, model (shortened to 8 columns, and left out only when the window is tiny). Status symbol, session name and time always stay. A left or right dock is about 40 columns, so it uses the narrow form; a top or bottom dock uses the full row. Branch and changes are left out when no row has any.
+Drop columns in this order as width shrinks: pane, folder, changes, branch, reason, model (shortened to 8 columns, and left out only when the window is tiny). Status symbol, session name and time always stay. A left or right dock is about 40 columns, so it uses the narrow form; a top or bottom dock uses the full row. Columns stop at 140, so that the time stays near the name; in the interface, group bars and the highlight of the selected row go on to the edge. Branch and changes are left out when no row has any.
 
 ## Keyboard interface
 
