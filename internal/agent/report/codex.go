@@ -8,8 +8,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +26,14 @@ import (
 // so a record keeps the state of each of them.
 
 const CodexExe = "codex.exe"
+
+// codexProgram is what the process of Codex is called on a system.
+func codexProgram(system string) string {
+	if system == "windows" {
+		return CodexExe
+	}
+	return "codex"
+}
 
 // CodexEvent is the part of a hook's input that we use. Prompts, commands
 // and output are in there too, and are deliberately not read.
@@ -116,8 +126,18 @@ func (r *Record) Apply(ev CodexEvent, at int64) {
 // comes from inside another program and is opened at every refresh, so it has
 // to be a file on a drive of this computer: not one on another computer,
 // which Windows would sign in to, and not a device.
-func localFile(path string) string {
+func localFile(path string) string { return localFileOn(runtime.GOOS, path) }
+
+// On Linux, where the helper in a distro of WSL takes the reports, such a
+// file is any full path. taskmux.exe does not open it under that name.
+func localFileOn(system, path string) string {
 	if path == "" || len(path) > 1024 {
+		return ""
+	}
+	if system != "windows" {
+		if p := pathpkg.Clean(path); strings.HasPrefix(p, "/") && !strings.ContainsRune(p, 0) {
+			return p
+		}
 		return ""
 	}
 	// Codex is written in Rust, which likes to put \\?\ before a full path.
@@ -155,15 +175,11 @@ func ReportCodex(in io.Reader, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	pid, child := platform.Ancestor(table, uint32(os.Getpid()), CodexExe)
+	pid, child := platform.Ancestor(table, uint32(os.Getpid()), codexProgram(runtime.GOOS))
 	if pid == 0 {
-		return errors.New("this hook was not started by codex.exe")
+		return errors.New("this hook was not started by Codex")
 	}
-	at, ok := platform.ProcessStart(child)
-	if !ok {
-		at = now.UnixNano()
-	}
-	return SaveCodex(in, pid, at, platform.IsCodexServer(pid), now)
+	return SaveCodex(in, pid, hookTime(child, now), platform.IsCodexServer(pid), now)
 }
 
 func SaveCodex(in io.Reader, pid uint32, at int64, shared bool, now time.Time) error {

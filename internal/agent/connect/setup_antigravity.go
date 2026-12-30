@@ -154,7 +154,7 @@ func antigravityStatus() string {
 	if exe, err := os.Executable(); err == nil {
 		exe, _ = PlainExe(exe)
 		if _, changed, _ := AddAntigravity(b, exe); changed {
-			return names.ConnectedElsewhere + "; run: taskmux setup antigravity"
+			return Elsewhere + "; run: taskmux setup antigravity"
 		}
 	}
 	return "connected"

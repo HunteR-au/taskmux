@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -40,15 +40,23 @@ type Connection struct {
 	Status  func() string // starts with "connected" when it is
 }
 
-var Connections = []Connection{
-	{"opencode", names.ConnectPrograms["opencode"], opencodeSetup, opencodeStatus},
-	{"codex", names.ConnectPrograms["codex"], codexSetup, codexStatus},
-	{"antigravity", names.ConnectPrograms["antigravity"], antigravitySetup, antigravityStatus},
-	{"copilot", names.ConnectPrograms["copilot"], copilotSetup, copilotStatus},
-	{"cursor", names.ConnectPrograms["cursor"], cursorSetup, cursorStatus},
-	{"gemini", names.ConnectPrograms["gemini"], geminiSetup, geminiStatus},
-	{"pi", names.ConnectPrograms["pi"], piSetup, piStatus},
-	{"psmux", "", PsmuxSetup, PsmuxStatus},
+var Connections = connectionsOn(runtime.GOOS)
+
+func connectionsOn(system string) []Connection {
+	list := []Connection{
+		{"opencode", names.ConnectPrograms["opencode"], opencodeSetup, opencodeStatus},
+		{"codex", names.ConnectPrograms["codex"], codexSetup, codexStatus},
+		{"antigravity", names.ConnectPrograms["antigravity"], antigravitySetup, antigravityStatus},
+		{"copilot", names.ConnectPrograms["copilot"], copilotSetup, copilotStatus},
+		{"cursor", names.ConnectPrograms["cursor"], cursorSetup, cursorStatus},
+		{"gemini", names.ConnectPrograms["gemini"], geminiSetup, geminiStatus},
+		{"pi", names.ConnectPrograms["pi"], piSetup, piStatus},
+	}
+	if system == "windows" {
+		// psmux is a program of Windows, so a distro of WSL has no keys to add.
+		list = append(list, Connection{"psmux", "", PsmuxSetup, PsmuxStatus})
+	}
+	return list
 }
 
 func ConnectionOf(name string) *Connection {
@@ -74,10 +82,22 @@ func Confirm(question string) bool {
 	return a == "y" || a == "yes"
 }
 
+// On Windows these reach the distros of WSL. The helper in a distro has
+// neither.
+var (
+	setupInDistro func(distro string, args []string) error
+	showDistros   func()
+)
+
+// safeWord is an agent's name that a shell reads as one plain word.
+var safeWord = regexp.MustCompile(`^[a-z0-9-]*$`)
+
 func RunSetup(args []string) error {
 	fs := platform.NewFlags()
 	remove := fs.Bool("remove", false, "")
 	yes := fs.Bool("yes", false, "")
+	distro := fs.String("wsl", "", "")
+	asJSON := fs.Bool("json", false, "") // what doctor asks the helper in a distro
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -91,10 +111,37 @@ func RunSetup(args []string) error {
 			return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 		}
 	}
+	if *distro != "" {
+		if setupInDistro == nil {
+			return errors.New("--wsl is for taskmux on Windows; here, setup is for this distro")
+		}
+		if !safeWord.MatchString(agent) {
+			return fmt.Errorf("cannot connect %q", agent)
+		}
+		var pass []string
+		if *remove {
+			pass = append(pass, "--remove")
+		}
+		if *yes {
+			pass = append(pass, "--yes")
+		}
+		if agent != "" {
+			pass = append(pass, agent)
+		}
+		return setupInDistro(*distro, pass)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetEscapeHTML(false)
+		return enc.Encode(HostStatus{Helper: helperBuild(), Agents: Statuses()})
+	}
 	if agent == "" {
 		fmt.Printf("%-12s%s\n", "claude", "always connected")
 		for _, c := range Connections {
 			fmt.Printf("%-12s%s\n", c.Name, c.Status())
+		}
+		if showDistros != nil {
+			showDistros()
 		}
 		return nil
 	}
@@ -177,13 +224,15 @@ func opencodeDir() (string, error) {
 var VersionNumber = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
 func programVersion(name, missing string) (v [3]int, err error) {
-	bin, err := exec.LookPath(name)
+	bin, err := findProgram(name)
 	if err != nil {
 		return v, errors.New(missing)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, err := platform.QuietCommand(ctx, bin, "--version").Output()
+	cmd := platform.QuietCommand(ctx, bin, "--version")
+	cmd.Env = programEnv(bin)
+	out, err := cmd.Output()
 	if err != nil {
 		return v, fmt.Errorf("%s --version: %s", name, platform.CommandError(err))
 	}
@@ -443,7 +492,7 @@ func PlanOpencode(dir string, major int) (Plan, error) {
 }
 
 // PluginFor completes a plugin: the part that all of them share, and where
-// taskmux.exe is.
+// taskmux is.
 func PluginFor(plugin, exe string) string {
 	quoted, _ := json.Marshal(exe)
 	plugin = strings.Replace(plugin, "//@reporter\n", pluginReporter, 1)
@@ -483,7 +532,7 @@ func FileStatus(agent, path string, text func(exe string) string) string {
 		return names.NotConnected
 	}
 	if exe, err := os.Executable(); err == nil && string(b) != text(exe) {
-		return names.ConnectedElsewhere + "; run: taskmux setup " + agent
+		return Elsewhere + "; run: taskmux setup " + agent
 	}
 	return "connected"
 }

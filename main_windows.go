@@ -63,6 +63,7 @@ const usage = `taskmux - see which coding agents need you
 
   taskmux setup                show which agents are connected
   taskmux setup <agent>        connect one; undo with --remove
+      --wsl <distro>           in a distro of WSL instead of Windows
   taskmux setup psmux          add psmux keys for pick and go --next
   taskmux doctor               check what is installed, connected and reporting
 

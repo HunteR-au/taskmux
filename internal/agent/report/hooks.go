@@ -8,6 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -152,11 +155,63 @@ func reportHook(agent, event string, in io.Reader, now time.Time) error {
 	if pid == 0 {
 		return nil // the same hooks also run in the maker's desktop app
 	}
+	return SaveHook(agent, event, in, pid, hookTime(child, now), now)
+}
+
+// hookTime is when a hook was started, in ns: the start of the process just
+// below the agent. Hooks can finish out of order, and this puts them right.
+func hookTime(child uint32, now time.Time) int64 {
 	at, ok := platform.ProcessStart(child)
 	if !ok {
-		at = now.UnixNano()
+		return now.UnixNano()
 	}
-	return SaveHook(agent, event, in, pid, at, now)
+	if runtime.GOOS != "linux" {
+		return at
+	}
+	stat, _ := os.ReadFile("/proc/stat")
+	if at, ok = sinceBoot(at, string(stat)); !ok {
+		return now.UnixNano()
+	}
+	return at
+}
+
+// sinceBoot turns the start of a Linux process, which is counted in hundredths
+// of a second since the kernel started, into a time. stat is /proc/stat, which
+// says when that was.
+func sinceBoot(ticks int64, stat string) (int64, bool) {
+	for _, line := range strings.Split(stat, "\n") {
+		if rest, ok := strings.CutPrefix(line, "btime "); ok {
+			boot, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
+			return boot*1e9 + ticks*1e7, err == nil && boot > 0
+		}
+	}
+	return 0, false
+}
+
+// agentOf names the agent that a process is, or "".
+func agentOf(name string, pid uint32) string {
+	return names.Of(name, func() []string {
+		args, _ := platform.CommandLine(pid)
+		if runtime.GOOS == "windows" {
+			return args
+		}
+		return realScripts(args, filepath.EvalSymlinks)
+	})
+}
+
+// realScripts follows the links among the files of a command line. On Linux,
+// npm installs an agent as a link in a bin folder, and only what the link
+// points to says which package the script is from.
+func realScripts(args []string, follow func(string) (string, error)) []string {
+	out := slices.Clone(args)
+	for i := 1; i < len(out) && i < 16; i++ {
+		if strings.HasPrefix(out[i], "/") {
+			if real, err := follow(out[i]); err == nil {
+				out[i] = real
+			}
+		}
+	}
+	return out
 }
 
 // agentAbove finds the nearest process above pid that is this agent, and the
@@ -167,7 +222,7 @@ func agentAbove(table map[uint32]platform.Process, pid uint32, agent string) (fo
 		if parent == 0 {
 			break
 		}
-		if names.Of(table[parent].Name, func() []string { args, _ := platform.CommandLine(parent); return args }) == agent {
+		if agentOf(table[parent].Name, parent) == agent {
 			return parent, pid
 		}
 		pid = parent

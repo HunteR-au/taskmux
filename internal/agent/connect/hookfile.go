@@ -273,7 +273,7 @@ func hookStatus(describe func(exe string) (HookFile, error), where func() (strin
 		return names.NotConnected
 	}
 	if !f.UpToDate(events) {
-		return names.ConnectedElsewhere + "; run: taskmux setup " + f.agent
+		return Elsewhere + "; run: taskmux setup " + f.agent
 	}
 	return "connected"
 }

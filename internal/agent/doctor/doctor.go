@@ -28,15 +28,23 @@ type Checkup struct {
 	Agent, Program, Status string
 	Installed              bool
 	Last                   time.Time
+	Distro                 string // of WSL; "" for Windows
 }
 
-func (c Checkup) connected() bool { return strings.HasPrefix(c.Status, "connected") }
-func (c Checkup) current() bool {
-	return c.connected() && !strings.HasPrefix(c.Status, names.ConnectedElsewhere)
-}
+func (c Checkup) connected() bool { return connect.Connected(c.Status) }
+func (c Checkup) current() bool   { return connect.Current(c.Status) }
 
-// Advice is what to do about it, or "".
+// Advice is what to do about it, or "". For an agent in a distro of WSL it
+// names the distro, also in the command to run.
 func (c Checkup) Advice() string {
+	a := c.advice()
+	if a == "" || c.Distro == "" {
+		return a
+	}
+	return c.Distro + ": " + strings.ReplaceAll(a, "taskmux setup ", "taskmux setup --wsl "+c.Distro+" ")
+}
+
+func (c Checkup) advice() string {
 	switch {
 	case c.Installed && !c.connected():
 		if c.Status != names.NotConnected {
@@ -58,8 +66,42 @@ func (c Checkup) Advice() string {
 }
 
 func examine(c connect.Connection) Checkup {
-	_, err := exec.LookPath(c.Program)
-	return Checkup{Agent: c.Name, Program: c.Program, Status: c.Status(), Installed: err == nil, Last: report.LastReport(c.Name)}
+	return Checkup{Agent: c.Name, Program: c.Program, Status: c.Status(), Installed: connect.Installed(c.Program), Last: report.LastReport(c.Name)}
+}
+
+// cells are what the table says about one agent.
+func (c Checkup) cells(now time.Time) (connected string, good bool, last string) {
+	connected, last = "no", "never"
+	if c.Agent == "claude" {
+		return "always", true, "not needed"
+	}
+	if c.current() {
+		connected = "yes"
+	} else if c.connected() {
+		connected = "old"
+	}
+	if !c.Last.IsZero() {
+		last = style.Age(c.Last, now) + " ago"
+	}
+	return connected, c.current(), last
+}
+
+// tableRow is one line of the table of agents.
+func tableRow(agent string, installed bool, connected string, good bool, last string) string {
+	yes, col := "no", style.Dim
+	if installed {
+		yes, col = "yes", style.Green
+	}
+	ccol := style.Dim
+	if good {
+		ccol = style.Green
+	} else if connected != "no" {
+		ccol = style.Yellow
+	}
+	return style.RenderCells([]style.Cell{
+		{Text: agent, Width: 12, Color: style.LookOf(agent).Color}, {Text: yes, Width: 10, Color: col},
+		{Text: connected, Width: 10, Color: ccol}, {Text: last, Width: 24, Color: style.Dim},
+	}, nil)
 }
 
 func RunDoctor(args []string) error {
@@ -73,42 +115,18 @@ func RunDoctor(args []string) error {
 	now := time.Now()
 
 	fg := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
-	row := func(agent string, installed bool, connected string, good bool, last string) string {
-		yes, col := "no", style.Dim
-		if installed {
-			yes, col = "yes", style.Green
-		}
-		ccol := style.Dim
-		if good {
-			ccol = style.Green
-		} else if connected != "no" {
-			ccol = style.Yellow
-		}
-		return style.RenderCells([]style.Cell{
-			{Text: agent, Width: 12, Color: style.LookOf(agent).Color}, {Text: yes, Width: 10, Color: col},
-			{Text: connected, Width: 10, Color: ccol}, {Text: last, Width: 24, Color: style.Dim},
-		}, nil)
-	}
+	row := tableRow
 	lines := []string{fg(style.Bright).Bold(true).Render(fmt.Sprintf("%-12s %-10s %-10s %s", "AGENT", "INSTALLED", "CONNECTED", "LAST REPORT"))}
 	var todo []string
 
-	_, err := exec.LookPath("claude")
-	lines = append(lines, row("claude", err == nil, "always", true, "not needed"))
+	lines = append(lines, row("claude", connect.Installed("claude"), "always", true, "not needed"))
 	for _, c := range connect.Connections {
 		if c.Program == "" {
 			continue
 		}
 		e := examine(c)
-		connected, last := "no", "never"
-		if e.current() {
-			connected = "yes"
-		} else if e.connected() {
-			connected = "old"
-		}
-		if !e.Last.IsZero() {
-			last = style.Age(e.Last, now) + " ago"
-		}
-		lines = append(lines, row(e.Agent, e.Installed, connected, e.current(), last))
+		connected, good, last := e.cells(now)
+		lines = append(lines, row(e.Agent, e.Installed, connected, good, last))
 		if a := e.Advice(); a != "" {
 			todo = append(todo, a)
 		}
@@ -147,6 +165,29 @@ func RunDoctor(args []string) error {
 			item("last problem", strings.TrimSpace(platform.Clean(string(b))))
 		}
 	}
+	if mode, distros := checkWSL(ctx); len(distros) > 0 {
+		lines = append(lines, "")
+		item("WSL", NetworkingLine(mode))
+		block := false // a distro with lines of its own stands apart
+		for _, d := range distros {
+			if d.Asked || block {
+				lines = append(lines, "")
+			}
+			block = d.Asked
+			lines = append(lines, fg(style.Bright).Bold(true).Render(fmt.Sprintf("%-12s", d.Name))+" "+d.Summary())
+			for _, c := range d.Agents {
+				connected, good, last := c.cells(now)
+				lines = append(lines, row(c.Agent, c.Installed, connected, good, last))
+			}
+			if d.Asked && d.Err == nil && len(d.Agents) == 0 {
+				item("agents", "none installed or connected")
+			}
+			if d.Problem != "" {
+				item("last problem", d.Problem)
+			}
+			todo = append(todo, d.Advice()...)
+		}
+	}
 	todo = append(todo, snap.Warnings...)
 
 	lines = append(lines, "")
@@ -164,6 +205,6 @@ func RunDoctor(args []string) error {
 	if width > 1 {
 		text = lipgloss.NewStyle().Width(width - 1).Render(text) // long lines wrap
 	}
-	_, err = lipgloss.Println(text)
+	_, err := lipgloss.Println(text)
 	return err
 }
