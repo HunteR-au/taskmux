@@ -70,7 +70,15 @@ func Program(agent string) string {
 	if Programs[agent] != "" {
 		return agent
 	}
-	return ""
+	// An agent whose program has another name, such as kiro and kiro-cli.
+	// Of several programs, the shortest name is the one to type.
+	found := ""
+	for program, name := range Programs {
+		if name == agent && (found == "" || len(program) < len(found) || len(program) == len(found) && program < found) {
+			found = program
+		}
+	}
+	return found
 }
 
 // ConnectPrograms is what to look for on PATH for each agent that `taskmux

@@ -523,6 +523,9 @@ func AddPluginEntry(src []byte, entry string) ([]byte, bool, error) {
 }
 
 func RemovePluginEntry(src []byte, entry string) ([]byte, bool, error) {
+	if len(bytes.TrimSpace(src)) == 0 {
+		return src, false, nil // an empty file has nothing of ours
+	}
 	v, list, _, err := PluginEntries(src)
 	if err != nil {
 		return nil, false, err

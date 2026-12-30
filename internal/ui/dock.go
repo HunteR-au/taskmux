@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
 	"taskmux/internal/session"
+	"taskmux/internal/worktree"
 )
 
 // The dock is a private psmux server with one window and two panes: the list,
@@ -74,7 +74,7 @@ func RunDock(args []string) error {
 	}
 	server := psmux.DockPrefix + strconv.Itoa(os.Getpid())
 	cmd := psmux.Takeover(server, append([]string{"-f", conf, "new-session", "-s", psmux.DockSession, "--", exe, "dock-list"}, args...)...)
-	signal.Ignore(os.Interrupt) // Ctrl+C belongs to what is on screen
+	_ = worktree.SurviveCtrlC() // Ctrl+C belongs to what is on screen
 	err = cmd.Run()
 	_, _ = psmux.Run(context.Background(), server, "kill-server")
 	if err != nil {
@@ -115,7 +115,7 @@ func RunDockView(args []string) error {
 	if len(args) == 2 {
 		p.Server = args[1]
 	}
-	signal.Ignore(os.Interrupt)
+	_ = worktree.SurviveCtrlC()
 	// Wait until the dock has given this pane its size, because an agent
 	// redraws for every size it sees.
 	for same, last := 0, [2]int{}; same < 6; same++ {
@@ -368,11 +368,20 @@ func (d *Dock) grow(ctx context.Context, by int) error {
 	if !stacked(d.conf.Edge) {
 		by *= 4
 	}
-	if err := d.save(WantedSize(d.conf, list.window) + by); err != nil {
+	now, asked := WantedSize(d.conf, list.window), d.conf.Columns
+	if stacked(d.conf.Edge) {
+		asked = d.conf.Rows
+	}
+	if by > 0 && now < asked {
+		return nil // the window is too small for more; a larger one gets what was asked
+	}
+	if err := d.save(now + by); err != nil {
 		return err
 	}
-	if err := d.save(WantedSize(d.conf, list.window)); err != nil { // within the limits
-		return err
+	if least := WantedSize(d.conf, list.window); least > now+by {
+		if err := d.save(least); err != nil { // not below the smallest
+			return err
+		}
 	}
 	return d.arrange(ctx)
 }
@@ -516,7 +525,7 @@ func (d *Dock) begin(ctx context.Context, l config.Listing, snap discover.Snapsh
 		}
 		last = psmux.Client{Server: snap.Panes[0].Server, Session: snap.Panes[0].Session}
 	}
-	d.opened = true
 	_, err := d.open(ctx, last.Server, last.Session, nil)
+	d.opened = err == nil // otherwise, try again at the next refresh
 	return err
 }

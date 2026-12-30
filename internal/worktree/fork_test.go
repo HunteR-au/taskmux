@@ -97,3 +97,13 @@ func TestFileHas(t *testing.T) {
 		t.Error("found in no file")
 	}
 }
+
+func TestConversationInAFolderWithABracket(t *testing.T) {
+	const id = "0a1b2c3d-1111-2222-3333-444455556666"
+	home := filepath.Join(t.TempDir(), "user [1]")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude"))
+	testkit.Put(t, filepath.Join(home, "claude", "projects", "C--x", id+".jsonl"), `{"type":"user"}`+"\n")
+	if !hasConversation(&session.Session{Agent: "claude", ID: id}) {
+		t.Error("not found")
+	}
+}

@@ -47,6 +47,7 @@ type Record struct {
 	Shared   bool            `json:"shared_server,omitempty"` // the process serves several windows
 	At       int64           `json:"event_at,omitempty"`      // when the last event of a hook happened, in ns
 	Prompted int64           `json:"prompted_at,omitempty"`   // last prompt to the main agent, in ns
+	Opened   int64           `json:"opened_at,omitempty"`     // when the session was last opened or resumed, in ns
 	Parts    map[string]Part `json:"parts,omitempty"`
 }
 
@@ -201,7 +202,7 @@ func CollectReported() []*session.Session {
 		s := &session.Session{
 			File: p, Seen: r.Screen != nil, Agent: r.Agent, ID: platform.Clean(r.SessionID), PID: r.PID, Status: status,
 			Reason: platform.Clean(r.Reason), Name: platform.Clean(r.Name), Model: platform.Clean(r.Model), Cwd: platform.Clean(r.Cwd),
-			Reported: r.Pane, Shared: r.Shared, Prompted: r.Prompted, Worked: r.Worked,
+			Reported: r.Pane, Shared: r.Shared, Prompted: r.Prompted, Opened: r.Opened, Worked: r.Worked,
 		}
 		if r.Shared {
 			s.Host = "shared server"

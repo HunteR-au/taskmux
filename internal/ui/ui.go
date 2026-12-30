@@ -118,6 +118,7 @@ type Model struct {
 	resizes   int
 	Own       string // the client that pick was started in
 	Finishing *git.Checkout
+	hiding    *session.Session // the one that x asked about, wherever the selection is by now
 	Form      *workForm
 	after     string       // to say once the new work is on screen
 	going     sync.Mutex   // one switch at a time
@@ -427,7 +428,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case modeHide:
 		m.Mode = ModeList
-		if s := m.Current(); s != nil {
+		s := m.hiding
+		if m.hiding = nil; s != nil {
 			switch k {
 			case "s":
 				m.hide(config.Rule{Session: s.Key(), Label: s.Name})
@@ -536,7 +538,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		if s := m.Current(); s != nil && s.Hidden != "" {
 			m.unhide(s)
 		} else if s != nil {
-			m.Mode = modeHide
+			m.Mode, m.hiding = modeHide, s
 		}
 	case "u":
 		if len(m.undo) == 0 {
@@ -931,14 +933,20 @@ func (m *Model) Render() string {
 func (m *Model) statusLine() string {
 	grey := lipgloss.NewStyle().Foreground(style.Dim)
 	red := lipgloss.NewStyle().Foreground(style.Red)
+	// A hidden session that needs you is said first, whatever else there is
+	// to say, so that it is not cut off either.
+	needs := ""
+	if m.Listing.HiddenNeeds > 0 {
+		needs = hiddenText(m.Listing) + grey.Render(" · ")
+	}
 	if m.Message != "" {
 		if m.IsError {
-			return red.Render("! " + m.Message)
+			return needs + red.Render("! "+m.Message)
 		}
-		return m.Message
+		return needs + m.Message
 	}
 	if len(m.Snap.Warnings) > 0 {
-		return red.Render("! " + m.Snap.Warnings[0])
+		return needs + red.Render("! "+m.Snap.Warnings[0])
 	}
 	var parts []string
 	if h := hiddenText(m.Listing); h != "" {
@@ -975,7 +983,7 @@ func (m *Model) clientText() string {
 	}
 	for _, c := range m.Snap.Clients {
 		if c.ID() == m.chosen {
-			return "switches: " + c.Session + " (chosen)"
+			return "switches: " + platform.Clean(c.Session) + " (chosen)"
 		}
 	}
 	ownServer, ownSession, in := psmux.OwnClient()
@@ -983,7 +991,7 @@ func (m *Model) clientText() string {
 	if !ok {
 		return "Enter opens here"
 	}
-	return "switches: " + c.Session
+	return "switches: " + platform.Clean(c.Session)
 }
 
 func (m *Model) keyLine() string {
@@ -999,14 +1007,15 @@ func (m *Model) keyLine() string {
 	case ModeFilter:
 		return "/" + m.Filter.Text + "█"
 	case modeHide:
-		s := m.Current()
+		s := m.hiding
 		if s == nil {
 			return ""
 		}
+		name := platform.Clean(s.Label())
 		if s.Status == session.NoAgent {
-			return fmt.Sprintf("Hide: s this worktree · f folder %s · any other key cancels", filepath.Base(s.Cwd))
+			return fmt.Sprintf("Hide %s: s this worktree · f folder %s · any other key cancels", name, filepath.Base(s.Cwd))
 		}
-		return fmt.Sprintf("Hide: s this session · f folder %s · a all %s · any other key cancels", filepath.Base(s.Cwd), s.Agent)
+		return fmt.Sprintf("Hide %s: s this session · f folder %s · a all %s · any other key cancels", name, filepath.Base(s.Cwd), s.Agent)
 	}
 	if m.Width < 60 {
 		return grey.Render("Enter go · n next · ? help")

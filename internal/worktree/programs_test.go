@@ -404,3 +404,21 @@ func TestSeesItsOwnPrograms(t *testing.T) {
 		t.Error("read a window that is not there")
 	}
 }
+
+func TestPortsInUseOnIPv6Only(t *testing.T) {
+	for first := 29000; first < 29200; first += config.PortsEach {
+		if !portsFree(first) {
+			continue
+		}
+		l, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(first+3)))
+		if err != nil {
+			t.Skip(err)
+		}
+		defer l.Close()
+		if portsFree(first) {
+			t.Error("a port that a server has on ::1 counts as free")
+		}
+		return
+	}
+	t.Skip("no free ports to try with")
+}

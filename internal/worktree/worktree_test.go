@@ -452,3 +452,38 @@ func TestProgramRuleSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedNewLeavesAnotherRunsWorktree(t *testing.T) {
+	main, _ := testkit.TestRepo(t)
+	w := mustPrepare(t, &config.Config{}, main, "x", "", false)
+	// Another taskmux new takes the folder first.
+	testkit.GitDo(t, main, "worktree", "add", "-q", "-b", "other", w.Root)
+	if _, err := w.Make(context.Background()); err == nil {
+		t.Fatal("made it twice")
+	}
+	if c := git.Open(w.Root); c == nil || c.Branch != "other" {
+		t.Errorf("the other run's worktree is gone: %+v", c)
+	}
+	if out := testkit.GitDo(t, main, "branch", "--list", "x"); out != "" {
+		t.Errorf("the branch stayed: %s", out)
+	}
+}
+
+func TestBranchNamesThatAShellWouldRun(t *testing.T) {
+	t.Parallel()
+	main, _ := testkit.TestRepo(t)
+	setup := &config.Config{Projects: map[string]config.Project{main: {Setup: []string{"cd {root}"}}}}
+	rule := &config.Config{Programs: []config.ProgramRule{{Program: "npm", Run: "npm run dev -- {branch}"}}}
+	for _, cfg := range []*config.Config{setup, rule} {
+		if _, err := prepared(t, cfg, main, "fix;calc", "", false); err == nil || !strings.Contains(err.Error(), "the shell would act on") {
+			t.Errorf("err = %v", err)
+		}
+		if _, err := prepared(t, cfg, main, "fix-calc", "", false); err != nil {
+			t.Errorf("a plain name: %v", err)
+		}
+	}
+	safe := &config.Config{Projects: map[string]config.Project{main: {Setup: []string{"npm install"}}}}
+	if _, err := prepared(t, safe, main, "fix;calc", "", false); err != nil {
+		t.Errorf("no command uses the name: %v", err)
+	}
+}

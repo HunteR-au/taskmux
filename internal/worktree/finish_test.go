@@ -484,3 +484,53 @@ func TestPullRequestPage(t *testing.T) {
 		}
 	}
 }
+
+func TestRevertedWorkHasNotLanded(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	main, tree := testkit.TestRepo(t)
+	testkit.Put(t, filepath.Join(tree, "a.txt"), "1\nX\n3\n")
+	testkit.GitDo(t, tree, "commit", "-qam", "change a line")
+	commit(t, tree, "b.txt", "1\n")
+	head := testkit.GitDo(t, tree, "rev-parse", "HEAD")
+	testkit.GitDo(t, main, "merge", "-q", "--squash", "feat/login")
+	testkit.GitDo(t, main, "commit", "-qm", "all at once")
+	if in, copied := Landed(ctx, main, head, "main"); in != "main" || !copied {
+		t.Fatalf("squashed work: in %q, copied %v", in, copied)
+	}
+	// main goes on to change the same line: the work is still there.
+	testkit.Put(t, filepath.Join(main, "a.txt"), "1\nY\n3\n")
+	testkit.GitDo(t, main, "commit", "-qam", "change it again")
+	if in, _ := Landed(ctx, main, head, "main"); in != "main" {
+		t.Errorf("after a later change of the same line: in %q", in)
+	}
+	testkit.GitDo(t, main, "reset", "-q", "--hard", "HEAD~1")
+	testkit.GitDo(t, main, "revert", "--no-edit", "HEAD")
+	if in, _ := Landed(ctx, main, head, "main"); in != "" {
+		t.Errorf("work that main reverted counts as landed in %q", in)
+	}
+	if n := len(git.LinkedCheckouts(git.Open(main).Common)); n != 1 {
+		t.Errorf("%d worktrees", n)
+	}
+	if out := testkit.GitDo(t, main, "status", "--porcelain"); out != "" {
+		t.Errorf("looking changed the checkout: %s", out)
+	}
+}
+
+func TestAgentElsewhereInTheSessionBlocks(t *testing.T) {
+	t.Parallel()
+	main, tree := testkit.TestRepo(t)
+	testkit.GitDo(t, main, "config", SessionConfig("feat/login"), ":s") // made by taskmux new
+	in, out := &psmux.Pane{Session: "s", Path: tree}, &psmux.Pane{Session: "s", Window: 1, Path: main}
+	busy := &session.Session{Agent: "claude", ID: "a", Status: session.Working, Pane: out, Cwd: main}
+	w := looked(t, tree, discover.Snapshot{Sessions: []*session.Session{busy}, Panes: []*psmux.Pane{in, out}})
+	if len(w.Ends) != 1 {
+		t.Fatalf("ends %v", w.Ends)
+	}
+	if err := w.Blocked(false); err == nil || !strings.Contains(err.Error(), "is not done") {
+		t.Errorf("finish would end a busy agent: %v", err)
+	}
+	if err := w.Blocked(true); err != nil {
+		t.Errorf("drop asks instead: %v", err)
+	}
+}

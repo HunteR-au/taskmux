@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"taskmux/internal/git"
+	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
 )
 
@@ -50,6 +51,7 @@ type Session struct {
 	Reported *PaneRef // the same, from `taskmux report`
 	Shared   bool     // PID is a server for several windows, which can be in other panes
 	Prompted int64    // when it was last given a prompt, in ns; Codex only
+	Opened   int64    // when it was last opened or resumed, in ns; Codex only
 	Found    bool     // only its process is known
 	Worked   bool     // it has been given something to do since it started
 	File     string   // its record, when it reports
@@ -76,8 +78,8 @@ func (s *Session) Label() string {
 	if s.Found {
 		return fmt.Sprintf("pid-%d", s.PID)
 	}
-	if len(s.ID) > 8 {
-		return s.ID[:8]
+	if id := []rune(s.ID); len(id) > 8 {
+		return string(id[:8]) // whole characters, not bytes
 	}
 	return s.ID
 }
@@ -107,10 +109,11 @@ func (s *Session) Folder() string {
 	return filepath.Base(s.Cwd)
 }
 
-// Location is where to find the session on screen.
+// Location is where to find the session on screen. It is for people to read:
+// a psmux session can have any name, so it is made safe to print.
 func (s *Session) Location() string {
 	if s.Pane != nil {
-		return s.Pane.Target()
+		return platform.Clean(s.Pane.Target())
 	}
 	if s.Host != "" {
 		return s.Host

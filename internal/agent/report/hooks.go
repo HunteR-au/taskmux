@@ -222,7 +222,12 @@ func SaveHook(agent, event string, in io.Reader, pid uint32, at int64, now time.
 	if at < r.At {
 		return nil // hooks can finish out of order
 	}
-	if r.State != state || r.Reason != reason || r.SessionID != id {
+	before, was := r.State, r.Reason
+	if r.Screen != nil {
+		// What was seen on screen is what the list showed, and since when.
+		before, was, r.Changed = r.Screen.State, r.Screen.Reason, r.Screen.At/1e6
+	}
+	if before != state || was != reason || r.SessionID != id {
 		r.Changed = now.UnixMilli()
 	}
 	r.Worked = r.Worked && r.SessionID == id

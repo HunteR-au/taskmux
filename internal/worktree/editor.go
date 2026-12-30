@@ -66,7 +66,9 @@ func OpenOwnWindow(ctx context.Context, tree *git.Checkout, e *config.Editor) er
 	cmd := platform.QuietCommand(ctx, path, e.Args...)
 	cmd.Dir = tree.Root
 	cmd.Env = SessionEnv(psmux.Env())
-	if _, err := cmd.Output(); err != nil {
+	// The editor's window can keep our pipe open after its starter has ended.
+	// That is not a failure.
+	if _, err := cmd.Output(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return fmt.Errorf("%s: %s", e.Name, platform.CommandError(err))
 	}
 	return nil

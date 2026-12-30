@@ -133,6 +133,7 @@ The agent starts a new conversation in its pane, or with `--fork` a copy of the 
 - The program keeps its own arguments, with paths in the main checkout changed to the worktree. The first rule that fits is used; the ones of the project come first.
 - Programs wait until `setup` is done. If it fails, they are not started, and the pane says which command that would have been. `Ctrl+C` stops the waiting. When a program ends, its pane stays open as a shell.
 - **Placeholders:** `{root}` and `{main}` (the folders, with `/`), `{branch}`, and `{port}` to `{port+9}`: ten ports that belong to this worktree.
+- **Branch names:** `{branch}` and `{root}` go into a command as they are. A branch whose name has a character that a shell acts on, such as `;`, `&` or `$`, is refused when one of your commands uses them.
 - `taskmux new <branch> --dry-run` shows every pane, the rule it matched and the exact command. For a program without a rule, it shows what to write one for.
 - These rules are only read from your own settings, never from a repo.
 

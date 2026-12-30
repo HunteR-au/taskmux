@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 
@@ -30,7 +29,7 @@ func RunDiff(args []string) error {
 	if err != nil {
 		return err
 	}
-	signal.Ignore(os.Interrupt) // Ctrl+C belongs to the pager
+	_ = SurviveCtrlC() // Ctrl+C belongs to the pager
 	return (&DiffView{Tree: c, In: os.Stdin, Out: os.Stdout, Errs: os.Stderr}).Run()
 }
 

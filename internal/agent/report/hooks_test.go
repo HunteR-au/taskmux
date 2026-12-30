@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"taskmux/internal/agent/report"
+	"taskmux/internal/session"
 	"taskmux/internal/testkit"
 )
 
@@ -99,5 +101,34 @@ func TestHookAnswers(t *testing.T) {
 				t.Errorf("%v: printed %q (%v)", c, out, err)
 			}
 		}
+	}
+}
+
+func TestAgeAfterAStatusSeenOnScreen(t *testing.T) {
+	dir := testkit.TestData(t)
+	at := func(s int64) time.Time { return testkit.T0.Add(time.Duration(s) * time.Second) }
+	testkit.SendHook(t, "gemini", "BeforeAgent", `{"session_id":"a"}`, 10)
+	files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json"))
+	seen := func(state string, s int64) {
+		t.Helper()
+		r, err := report.ReadRecord(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Screen = &report.Part{State: state, At: at(s).UnixNano()} // Esc has no hook
+		if err := report.SaveRecord(files[0], r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen("idle", 20)
+	testkit.SendHook(t, "gemini", "BeforeAgent", `{"session_id":"a"}`, 30)
+	if got := report.CollectReported()[0]; got.Status != session.Working || !got.Since.Equal(at(30)) {
+		t.Errorf("working again: %v since %v, want %v", got.Status, got.Since, at(30))
+	}
+	// The same as what was seen: since it was seen.
+	seen("idle", 40)
+	testkit.SendHook(t, "gemini", "AfterAgent", `{"session_id":"a"}`, 50)
+	if got := report.CollectReported()[0]; got.Status != session.Idle || !got.Since.Equal(at(40)) {
+		t.Errorf("idle: %v since %v, want %v", got.Status, got.Since, at(40))
 	}
 }

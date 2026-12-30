@@ -177,6 +177,10 @@ func (f HookFile) Add(src []byte) ([]byte, bool, error) {
 			return nil, false, err
 		}
 		patch := fmt.Sprintf(`[{"op":"add","path":"/hooks/%s/-","value":%s}]`, e, g)
+		if events[e] == nil && v.Find("/hooks/"+e) != nil {
+			// Adding would replace it, and it is not ours to understand.
+			return nil, false, fmt.Errorf(`"hooks": %q is not a list, so nothing can be added to it`, e)
+		}
 		if events[e] == nil {
 			patch = fmt.Sprintf(`[{"op":"add","path":"/hooks/%s","value":[%s]}]`, e, g)
 		}

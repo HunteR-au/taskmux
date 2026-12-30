@@ -175,3 +175,55 @@ func TestProcessInfo(t *testing.T) {
 		t.Errorf("command line = %q (%v), want %q", args, err, os.Args)
 	}
 }
+
+func TestCodexInterruptStopsSubagents(t *testing.T) {
+	var r report.Record
+	r.Apply(report.CodexEvent{Event: "UserPromptSubmit"}, 1)
+	r.Apply(report.CodexEvent{Event: "PreModelRequest", AgentID: "k"}, 2)
+	r.Apply(report.CodexEvent{Event: "Stop"}, 3)
+	if r.State != "working" {
+		t.Errorf("a subagent goes on after the main agent's turn: %s", r.State)
+	}
+	r.Apply(report.CodexEvent{Event: "Interrupt"}, 4)
+	if r.State != "idle" {
+		t.Errorf("after Esc: %s, with %+v", r.State, r.Parts)
+	}
+	r.Apply(report.CodexEvent{Event: "PreModelRequest", AgentID: "k"}, 5)
+	if r.State != "working" {
+		t.Errorf("a subagent that goes on says so: %s", r.State)
+	}
+}
+
+func TestCodexSessionJustOpenedIsOnScreen(t *testing.T) {
+	testkit.TestData(t)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	send := func(session, event string, at int64) {
+		t.Helper()
+		if err := report.SaveCodex(codexInput(session, event, ""), uint32(os.Getpid()), at, false, testkit.T0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("a", "UserPromptSubmit", 1)
+	send("a", "Stop", 2)
+	send("b", "SessionStart", 3) // /new: no prompt yet
+	if got := report.CollectReported(); len(got) != 1 || got[0].ID != "b" {
+		t.Errorf("got %+v", got)
+	}
+	send("a", "SessionStart", 4) // back to the first one
+	if got := report.CollectReported(); len(got) != 1 || got[0].ID != "a" {
+		t.Errorf("after resuming: %+v", got)
+	}
+}
+
+func TestCodexTranscriptElsewhereIsNotKept(t *testing.T) {
+	data := testkit.TestData(t)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	in := codexInput("a", "PermissionRequest", `,"transcript_path":"//attacker/share/a"`)
+	if err := report.SaveCodex(in, uint32(os.Getpid()), 1, false, testkit.T0); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob(filepath.Join(data, "sessions", "*.json"))
+	if b, _ := os.ReadFile(files[0]); bytes.Contains(b, []byte("attacker")) {
+		t.Errorf("kept: %s", b)
+	}
+}

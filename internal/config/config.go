@@ -9,7 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -205,7 +207,54 @@ func UpdateConfig(change func(*Config)) (*Config, error) {
 	if err := enc.Encode(cfg); err != nil {
 		return nil, err
 	}
-	return cfg, platform.WriteFile(p, b.Bytes())
+	old, _ := os.ReadFile(p)
+	out, err := withOthers(b.Bytes(), old)
+	if err != nil {
+		return nil, err
+	}
+	return cfg, platform.WriteFile(p, out)
+}
+
+// withOthers adds to what is written the settings of the old file that this
+// version does not know: those of a newer version, or a note of your own.
+// They come last. Only the top level is kept this way.
+func withOthers(written, old []byte) ([]byte, error) {
+	var all map[string]json.RawMessage
+	if json.Unmarshal(old, &all) != nil {
+		return written, nil // no file yet
+	}
+	known := map[string]bool{}
+	for t, i := reflect.TypeFor[Config](), 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		known[name] = true
+	}
+	var others []string
+	for name := range all {
+		if !known[strings.ToLower(name)] { // reading does not mind capitals either
+			others = append(others, name)
+		}
+	}
+	if len(others) == 0 {
+		return written, nil
+	}
+	sort.Strings(others)
+	body := bytes.TrimSpace(bytes.TrimSuffix(bytes.TrimSpace(written), []byte("}")))
+	for _, name := range others {
+		if !bytes.HasSuffix(body, []byte("{")) {
+			body = append(body, ',')
+		}
+		key, err := json.Marshal(name)
+		if err != nil {
+			return nil, err
+		}
+		body = append(append(append(body, key...), ':'), all[name]...)
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, append(body, '}'), "", "  "); err != nil {
+		return nil, err
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
 }
 
 func (c *Config) SetCutoff(v string) error {

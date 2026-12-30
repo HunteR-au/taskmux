@@ -189,14 +189,45 @@ func Landed(ctx context.Context, dir, head, base string) (in string, copied bool
 		}
 		start := strings.TrimSpace(out)
 		// git cherry says nothing about merge commits, so those do not count.
+		copied := false
 		if merges, err := git.Run(ctx, dir, "rev-list", "--merges", "--count", start+".."+head); err == nil && strings.TrimSpace(merges) == "0" && inCherry(ctx, dir, p.Ref, head) {
-			return p.Name, true
+			copied = true
+		} else if squash := squashed(ctx, dir, start, head); squash != "" && inCherry(ctx, dir, p.Ref, squash) {
+			copied = true
 		}
-		if squash := squashed(ctx, dir, start, head); squash != "" && inCherry(ctx, dir, p.Ref, squash) {
+		if copied && !comesBack(ctx, dir, p.Ref, start, head) {
 			return p.Name, true
 		}
 	}
 	return "", false
+}
+
+// comesBack tells whether the changes between two commits would apply to ref
+// once more, as they do when ref took them and reverted them later. git cherry
+// does not see that: it only finds the commit that brought them. When ref
+// went on to change the same lines, the changes do not apply and still count
+// as being there.
+func comesBack(ctx context.Context, dir, ref, start, head string) bool {
+	diff, err := git.Run(ctx, dir, "diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-renames", start, head)
+	if err != nil || diff == "" {
+		return false
+	}
+	tmp, err := os.MkdirTemp("", "taskmux-index-*")
+	if err != nil {
+		return false
+	}
+	defer os.RemoveAll(tmp)
+	// An index of its own, so that nothing of the repo's changes.
+	index := "GIT_INDEX_FILE=" + filepath.Join(tmp, "index")
+	read := git.Command(ctx, dir, "read-tree", ref)
+	read.Env = append(read.Env, index)
+	if read.Run() != nil {
+		return false
+	}
+	apply := git.Command(ctx, dir, "apply", "--cached", "--check", "-")
+	apply.Env = append(apply.Env, index)
+	apply.Stdin = strings.NewReader(diff)
+	return apply.Run() == nil
 }
 
 // inCherry tells whether every commit that ref does not have was applied to it
@@ -289,7 +320,7 @@ func (w *OldWork) describeLoss(commits []string) {
 	}
 	fmt.Println("  Files that git ignores are deleted too.")
 	for _, r := range w.Ends {
-		fmt.Println("  The psmux session", r.Name, "ends")
+		fmt.Println("  The psmux session", platform.Clean(r.Name), "ends")
 	}
 	for _, e := range w.editors {
 		fmt.Printf("  %s; text that is not saved is lost\n", e)

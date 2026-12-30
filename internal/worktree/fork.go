@@ -12,6 +12,7 @@ import (
 	"taskmux/internal/agent/connect"
 	"taskmux/internal/agent/discover"
 	"taskmux/internal/agent/report"
+	"taskmux/internal/git"
 	"taskmux/internal/session"
 )
 
@@ -52,18 +53,19 @@ func (w *NewWork) pickFork(agent string) ([]string, error) {
 func hasConversation(s *session.Session) bool {
 	var patterns []string
 	switch s.Agent {
+	// A folder with a [ in its name must not be read as a pattern.
 	case "claude":
-		patterns = []string{filepath.Join(discover.ClaudeDir(), "projects", "*", s.ID+".jsonl")}
+		patterns = []string{filepath.Join(git.GlobEscape(discover.ClaudeDir()), "projects", "*", s.ID+".jsonl")}
 	case "codex":
 		if dir, err := report.CodexDir(); err == nil {
-			patterns = []string{filepath.Join(dir, "sessions", "*", "*", "*", "rollout-*"+s.ID+".jsonl")}
+			patterns = []string{filepath.Join(git.GlobEscape(dir), "sessions", "*", "*", "*", "rollout-*"+s.ID+".jsonl")}
 		}
 	case "pi":
 		if dir, err := connect.PiDir(); err == nil {
-			patterns = []string{filepath.Join(dir, "sessions", "*", "*_"+s.ID+".jsonl")}
+			patterns = []string{filepath.Join(git.GlobEscape(dir), "sessions", "*", "*_"+s.ID+".jsonl")}
 		}
 		if dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); dir != "" {
-			patterns = append(patterns, filepath.Join(dir, "*_"+s.ID+".jsonl"))
+			patterns = append(patterns, filepath.Join(git.GlobEscape(dir), "*_"+s.ID+".jsonl"))
 		}
 	}
 	for _, pattern := range patterns {

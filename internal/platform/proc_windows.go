@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -16,9 +17,14 @@ import (
 
 // QuietCommand runs a helper program without a console window, so it can
 // neither flash one up nor change the settings of ours.
+//
+// A program that is started through a .cmd file runs under cmd.exe. Ending
+// cmd.exe leaves the program itself running with our pipe open, and without
+// WaitDelay reading its output would then wait for good.
 func QuietCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	cmd.WaitDelay = 2 * time.Second
 	return cmd
 }
 

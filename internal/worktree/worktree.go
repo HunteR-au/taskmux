@@ -151,6 +151,9 @@ func (w *NewWork) Prepare(ctx context.Context, cfg *config.Config, dir, branch, 
 	if err := w.pickBranch(ctx, branch, from); err != nil {
 		return err
 	}
+	if err := w.checkCommands(slices.Concat(w.Project.Programs, cfg.Programs)); err != nil {
+		return err
+	}
 	if err := w.pickFolder(cfg); err != nil {
 		return err
 	}
@@ -222,6 +225,29 @@ func (w *NewWork) pickBranch(ctx context.Context, branch, from string) error {
 		w.Base = from
 	} else if w.commit(ctx, "refs/remotes/"+from) != "" {
 		_, w.Base, _ = strings.Cut(from, "/")
+	}
+	return nil
+}
+
+// actsInShell are the characters that a shell does something with.
+const actsInShell = ";&|$()'\"`%^<>!\r\n"
+
+// checkCommands refuses a branch whose name a command in the settings would
+// run part of. {branch} and {root} are put into those commands as they are,
+// and a branch on origin can have any name.
+func (w *NewWork) checkCommands(rules []config.ProgramRule) error {
+	i := strings.IndexAny(w.Branch, actsInShell)
+	if i < 0 {
+		return nil
+	}
+	lines := slices.Clone(w.Project.Setup)
+	for _, r := range rules {
+		lines = append(append(lines, r.Before...), r.Run)
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "{branch}") || strings.Contains(line, "{root}") {
+			return fmt.Errorf("the branch name has %s in it, which the shell would act on in this command from the settings: %s\nuse another name for the branch", w.Branch[i:i+1], line)
+		}
 	}
 	return nil
 }
@@ -594,13 +620,21 @@ func (w *NewWork) AddWorktree(ctx context.Context) error {
 		args = append(args, "--", w.Root, w.Branch)
 	}
 	was := w.commit(ctx, "refs/heads/"+w.Branch)
+	// A worktree that is there although ours was not made is somebody else's:
+	// another taskmux new can have taken the folder a moment ago.
+	added := false
 	w.undo = append(w.undo, func() error {
-		if c := git.Open(w.Root); c != nil && c.Linked {
+		if c := git.Open(w.Root); added && c != nil && c.Linked {
 			if err := DeleteWorktree(ctx, w.Main, w.Root, 2*time.Second); err != nil {
 				return err
 			}
 		}
 		_ = os.Remove(filepath.Dir(w.Root)) // only when it is empty
+		for _, c := range git.LinkedCheckouts(w.Main.Common) {
+			if c.Branch == w.Branch {
+				return nil // the same goes for a branch that is open
+			}
+		}
 		if made && was == "" && w.commit(ctx, "refs/heads/"+w.Branch) != "" {
 			return git.Change(ctx, w.Main.Root, "branch", "-D", "--", w.Branch)
 		}
@@ -609,6 +643,7 @@ func (w *NewWork) AddWorktree(ctx context.Context) error {
 	if err := git.Change(ctx, w.Main.Root, args...); err != nil {
 		return err
 	}
+	added = true
 	if w.Base != "" {
 		if err := git.Change(ctx, w.Main.Root, "config", git.BaseConfig(w.Branch), w.Base); err != nil {
 			return err
@@ -686,9 +721,17 @@ func (w *NewWork) DropStash(ctx context.Context, commit string) error {
 		return err
 	}
 	for i, h := range strings.Fields(out) {
-		if h == commit {
-			return git.Change(ctx, w.Main.Root, "stash", "drop", "--quiet", fmt.Sprintf("stash@{%d}", i))
+		if h != commit {
+			continue
 		}
+		name := fmt.Sprintf("stash@{%d}", i)
+		// git drops by place only, and an agent can have added a stash since
+		// the list was read. Then ours has moved, and stays: a spare copy
+		// does no harm, and dropping somebody else's would.
+		if w.commit(ctx, name) != commit {
+			return nil
+		}
+		return git.Change(ctx, w.Main.Root, "stash", "drop", "--quiet", name)
 	}
 	return nil
 }
@@ -851,9 +894,12 @@ func (w *NewWork) startSession(ctx context.Context) (*psmux.Pane, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A session of that name that is not ours is left alone: another taskmux
+	// new can have taken the name a moment ago.
+	started := false
 	w.undo = append(w.undo, func() error {
 		panes, _ := psmux.ListPanes(ctx, w.server)
-		if !slices.ContainsFunc(panes, func(p *psmux.Pane) bool { return p.Session == w.Session }) {
+		if !started || !slices.ContainsFunc(panes, func(p *psmux.Pane) bool { return p.Session == w.Session }) {
 			return nil
 		}
 		_, err := psmux.Run(ctx, w.server, "kill-session", "-t", w.Session)
@@ -884,6 +930,7 @@ func (w *NewWork) startSession(ctx context.Context) (*psmux.Pane, error) {
 			if _, err := psmux.RunWith(ctx, []string{NoWarm + "=1"}, w.server, append(append(args, "--"), job...)...); err != nil {
 				return nil, err
 			}
+			started = true
 			if first, err = w.firstPane(ctx); err != nil {
 				return nil, err
 			}

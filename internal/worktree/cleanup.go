@@ -103,7 +103,9 @@ func Inspect(ctx context.Context, snap discover.Snapshot, tree *git.Checkout) (*
 		w.editors = openEditors(ending, programsIn(ending))
 	}
 	for _, s := range snap.Sessions {
-		if platform.InsideFolder(s.Cwd, tree.Root) {
+		// One that works elsewhere, in a session that ends, ends with it.
+		ends := s.Pane != nil && slices.ContainsFunc(w.Ends, func(r SessionRef) bool { return r.has(s.Pane) })
+		if ends || platform.InsideFolder(s.Cwd, tree.Root) {
 			w.agents = append(w.agents, s)
 		}
 	}
@@ -164,7 +166,7 @@ func (w *OldWork) Blocked(dropping bool) error {
 		return fmt.Errorf("%s; save your work and close it first", w.editors[0])
 	}
 	if len(w.Others) > 0 {
-		return fmt.Errorf("the psmux pane %s is in this folder; close it or go to another folder there", w.Others[0].Target())
+		return fmt.Errorf("the psmux pane %s is in this folder; close it or go to another folder there", platform.Clean(w.Others[0].Target()))
 	}
 	if w.here && !w.Inside {
 		return fmt.Errorf("this terminal is in the folder that would be removed; go to %s first", w.main.Root)

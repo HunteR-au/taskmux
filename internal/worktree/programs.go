@@ -471,6 +471,11 @@ func portsFree(first int) bool {
 			} else {
 				l.Close()
 			}
+			// A server for localhost can listen on IPv6 only.
+			if c, err := net.DialTimeout("tcp", net.JoinHostPort("::1", strconv.Itoa(first+n)), 100*time.Millisecond); err == nil {
+				c.Close()
+				used = true
+			}
 			mu.Lock()
 			free = free && !used
 			mu.Unlock()

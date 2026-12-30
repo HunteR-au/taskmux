@@ -92,9 +92,17 @@ func (r *Record) Apply(ev CodexEvent, at int64) {
 	if state != "" && (!seen || at >= old.At) {
 		r.Parts[ev.AgentID] = Part{State: state, Reason: reason, At: at, File: ev.File}
 	}
-	if ev.AgentID == "" && ev.Event == "UserPromptSubmit" && at > r.Prompted {
+	main := ev.AgentID == ""
+	if main && ev.Event == "SessionStart" && ev.Source != "compact" && at > r.Opened {
+		r.Opened = at
+	}
+	prompt := main && ev.Event == "UserPromptSubmit" && at > r.Prompted
+	if prompt {
 		r.Prompted = at
-		// Subagents that are still busy will say so again.
+	}
+	// After a prompt, subagents that are still busy will say so again. Esc
+	// stops them with the main agent, and they do not all say so.
+	if prompt || main && ev.Event == "Interrupt" {
 		for id, p := range r.Parts {
 			if id != "" && p.At < at {
 				delete(r.Parts, id)
@@ -102,6 +110,23 @@ func (r *Record) Apply(ev CodexEvent, at int64) {
 		}
 	}
 	r.State, r.Reason = Overall(r.Parts)
+}
+
+// localFile is a transcript's path when taskmux may open it, or "". The path
+// comes from inside another program and is opened at every refresh, so it has
+// to be a file on a drive of this computer: not one on another computer,
+// which Windows would sign in to, and not a device.
+func localFile(path string) string {
+	if path == "" || len(path) > 1024 {
+		return ""
+	}
+	// Codex is written in Rust, which likes to put \\?\ before a full path.
+	p := filepath.Clean(strings.TrimPrefix(path, `\\?\`))
+	drive := filepath.VolumeName(p)
+	if len(drive) != 2 || drive[1] != ':' || len(p) < 4 || !os.IsPathSeparator(p[2]) || !filepath.IsLocal(p[3:]) {
+		return ""
+	}
+	return p
 }
 
 // Overall combines the main agent and its subagents: waiting beats working,
@@ -150,9 +175,7 @@ func SaveCodex(in io.Reader, pid uint32, at int64, shared bool, now time.Time) e
 	if !CodexSessionID.MatchString(ev.SessionID) || (ev.AgentID != "" && !CodexSessionID.MatchString(ev.AgentID)) {
 		return errors.New("hook input has a bad session or agent ID")
 	}
-	if !filepath.IsAbs(ev.File) || strings.HasPrefix(ev.File, `\\`) {
-		ev.File = ""
-	}
+	ev.File = localFile(ev.File)
 	dir, err := sessionsDir()
 	if err != nil {
 		return err
@@ -176,6 +199,10 @@ func SaveCodex(in io.Reader, pid uint32, at int64, shared bool, now time.Time) e
 		r = Record{}
 	}
 	before, reason := r.State, r.Reason
+	if r.Screen != nil {
+		// What was seen on screen is what the list showed, and since when.
+		before, reason, r.Changed = r.Screen.State, r.Screen.Reason, r.Screen.At/1e6
+	}
 	r.Screen = nil
 	r.Apply(ev, at)
 	if before != r.State || reason != r.Reason {
@@ -275,10 +302,11 @@ func TailLines(path string) [][]byte {
 // CheckWaiting corrects a record whose question has already gone away.
 func (r *Record) CheckWaiting() {
 	for id, p := range r.Parts {
-		if p.State != "waiting" || p.File == "" {
+		file := localFile(p.File) // the record is a file that others can write
+		if p.State != "waiting" || file == "" {
 			continue
 		}
-		if at, aborted := turnAborted(p.File, p.At); aborted {
+		if at, aborted := turnAborted(file, p.At); aborted {
 			p.State, p.Reason = "idle", ""
 			r.Parts[id] = p
 			if r.State, r.Reason = Overall(r.Parts); r.State != "waiting" {
@@ -292,9 +320,12 @@ func (r *Record) CheckWaiting() {
 // for example with /new. They stay in the process, but not on screen. One that
 // is working or needs you is always kept.
 func currentSessions(sessions []*session.Session) []*session.Session {
+	// A session that was just opened has no prompt yet, and is still the one
+	// on screen.
+	used := func(s *session.Session) int64 { return max(s.Prompted, s.Opened) }
 	newest := map[uint32]*session.Session{}
 	for _, s := range sessions {
-		if s.Agent == "codex" && !s.Shared && (newest[s.PID] == nil || s.Prompted > newest[s.PID].Prompted) {
+		if s.Agent == "codex" && !s.Shared && (newest[s.PID] == nil || used(s) > used(newest[s.PID])) {
 			newest[s.PID] = s
 		}
 	}
