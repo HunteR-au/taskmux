@@ -1,12 +1,14 @@
 package discover
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,13 +53,17 @@ func (s *Snapshot) askWSL(ctx context.Context) (problems []error) {
 			continue
 		}
 		if wsl.Installed(d.Name) == "" {
-			continue // addWSL decides whether it gets one
+			// addWSL decides whether it gets a helper. Until then nothing is
+			// known, which is not the same as stopped.
+			wsl.Remember(wsl.State{Distro: d.Name, At: time.Now(), Running: true})
+			continue
 		}
 		wg.Go(func() {
+			began := time.Now()
 			snap, err := wsl.Ask(ctx, d.Name)
 			mu.Lock()
 			defer mu.Unlock()
-			s.rememberWSL(d.Name, snap, err)
+			s.rememberWSL(d.Name, began, snap, err)
 			if err != nil {
 				problems = append(problems, err)
 			}
@@ -67,8 +73,10 @@ func (s *Snapshot) askWSL(ctx context.Context) (problems []error) {
 	return problems
 }
 
-func (s *Snapshot) rememberWSL(distro string, snap *wsl.Snapshot, err error) {
-	wsl.Remember(wsl.State{Distro: distro, At: time.Now(), Running: true, Snap: snap, Err: err})
+// rememberWSL keeps an answer. began is when the distro was asked: an agent
+// that started while it answered is not in the answer, and still runs.
+func (s *Snapshot) rememberWSL(distro string, began time.Time, snap *wsl.Snapshot, err error) {
+	wsl.Remember(wsl.State{Distro: distro, At: began, Running: true, Snap: snap, Err: err})
 	if snap != nil {
 		s.WSL[distro] = snap
 	}
@@ -77,7 +85,9 @@ func (s *Snapshot) rememberWSL(distro string, snap *wsl.Snapshot, err error) {
 // PaneDistros finds the panes that show a distro, by the wsl.exe in them.
 func PaneDistros(table map[uint32]platform.Process, byHost map[uint32]*psmux.Pane, distros []wsl.Distro) map[*psmux.Pane]string {
 	usual := ""
+	listed := map[string]string{} // WSL takes a name in any case
 	for _, d := range distros {
+		listed[strings.ToLower(d.Name)] = d.Name
 		if d.Default {
 			usual = d.Name
 		}
@@ -103,7 +113,7 @@ func PaneDistros(table map[uint32]platform.Process, byHost map[uint32]*psmux.Pan
 		distro := usual
 		if argv, err := platform.CommandLine(pid); err == nil && name == "wsl" {
 			if d := wsl.DistroIn(argv); d != "" {
-				distro = d
+				distro = cmp.Or(listed[strings.ToLower(d)], d)
 			}
 		}
 		first[p] = launcher{distro, started}
@@ -137,8 +147,18 @@ func (s *Snapshot) addWSL(ctx context.Context, table map[uint32]platform.Process
 		} else if s.WSL[d.Name] != nil && !staleHelper(d.Name, s.WSL[d.Name]) {
 			continue
 		}
+		began := time.Now()
 		snap, err := wsl.Ask(ctx, d.Name)
-		s.rememberWSL(d.Name, snap, err)
+		if err != nil && wsl.Installed(d.Name) != "" {
+			// The helper is gone from the distro, for example because the
+			// distro was made again under the same name.
+			wsl.Forgotten(d.Name)
+			if err = installHelper(ctx, d.Name, nil, cfg); err == nil {
+				began = time.Now()
+				snap, err = wsl.Ask(ctx, d.Name)
+			}
+		}
+		s.rememberWSL(d.Name, began, snap, err)
 		if err != nil {
 			problems = append(problems, err)
 		}

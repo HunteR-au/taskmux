@@ -89,7 +89,8 @@ func Alive(distro string, pid uint32, started int64, reported time.Time) (alive,
 	case !ok:
 		return false, false
 	case !st.Running:
-		return false, true
+		// It may have been started since, with the agent that wrote this.
+		return false, reported.Before(st.At.Add(-2 * time.Second))
 	case st.Snap == nil:
 		return false, false
 	}

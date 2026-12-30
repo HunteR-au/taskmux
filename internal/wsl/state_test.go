@@ -43,7 +43,8 @@ func TestAlive(t *testing.T) {
 	check("the helper did not answer", "Ubuntu", 5, 100, old, false, false)
 
 	Remember(State{Distro: "Ubuntu", At: now})
-	check("the distro has stopped", "Ubuntu", 5, 100, fresh, false, true)
+	check("the distro has stopped", "Ubuntu", 5, 100, old, false, true)
+	check("started again since the last look", "Ubuntu", 5, 100, fresh, false, false)
 }
 
 func TestUnder(t *testing.T) {

@@ -94,6 +94,14 @@ func Installed(distro string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// Forgotten notes that a distro has lost its helper, so that the next Install
+// puts it there again.
+func Forgotten(distro string) {
+	if dir, err := dataFor(distro); err == nil {
+		_ = os.Remove(filepath.Join(dir, "helper"))
+	}
+}
+
 // Install puts the helper into a running distro and tells it where
 // taskmux.exe is. Nothing else in the distro is changed.
 func Install(ctx context.Context, distro string) error {

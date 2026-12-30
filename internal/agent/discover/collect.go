@@ -81,7 +81,15 @@ func (s *Snapshot) SetReported(reported []*session.Session) {
 		all = append(all, r)
 	}
 	if shared {
-		report.PlaceShared(all, report.CodexWindows(s.byHost, table))
+		// Only those of Windows: the windows of a distro's server are not
+		// known here, and a folder can have the same name on both sides.
+		var here []*session.Session
+		for _, one := range all {
+			if one.WSL == "" {
+				here = append(here, one)
+			}
+		}
+		report.PlaceShared(here, report.CodexWindows(s.byHost, table))
 	}
 	s.Sessions = append(all, Uncovered(s.Found, all, table)...)
 	s.AddCheckouts()

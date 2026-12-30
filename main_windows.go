@@ -201,6 +201,7 @@ func printJSON(l config.Listing) error {
 		Pane      string `json:"pane,omitempty"`
 		Server    string `json:"psmux_server,omitempty"`
 		Host      string `json:"host,omitempty"`
+		WSL       string `json:"wsl,omitempty"`
 		Repo      string `json:"repo,omitempty"`
 		Branch    string `json:"branch,omitempty"`
 		Worktree  string `json:"worktree,omitempty"` // its folder, when it is not the main checkout
@@ -211,6 +212,9 @@ func printJSON(l config.Listing) error {
 	rows := []row{}
 	for _, s := range l.Rows() {
 		r := row{Agent: s.Agent, SessionID: s.ID, Name: s.Name, Model: s.Model, Status: strings.ReplaceAll(s.Status.String(), " ", "_"), Reason: s.Reason, Seen: s.Seen, Cwd: s.Cwd, PID: s.PID, Host: s.Host, HiddenBy: s.Hidden}
+		if s.WSL != "" {
+			r.WSL = s.WSL // the pid is one of that distro, not of Windows
+		}
 		if !s.Since.IsZero() {
 			r.Since = s.Since.UTC().Format(time.RFC3339)
 		}

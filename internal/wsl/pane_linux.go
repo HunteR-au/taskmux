@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"taskmux/internal/platform"
@@ -77,10 +78,17 @@ func (f *PaneFinder) ask(top uint32) *PaneRef {
 	dir := filepath.Join(os.TempDir(), fmt.Sprintf("taskmux-%d", os.Getuid()))
 	cache := filepath.Join(dir, fmt.Sprintf("pane-%d-%d", top, started))
 	var p *PaneRef
-	if b, err := os.ReadFile(cache); err == nil && json.Unmarshal(b, &p) == nil {
+	// /tmp is everybody's: an answer counts only from a folder of our own.
+	ours := false
+	if st, err := os.Lstat(dir); err == nil && st.IsDir() && st.Mode().Perm()&0o077 == 0 {
+		if sys, ok := st.Sys().(*syscall.Stat_t); ok && int(sys.Uid) == os.Getuid() {
+			ours = true
+		}
+	}
+	if b, err := os.ReadFile(cache); ours && err == nil && json.Unmarshal(b, &p) == nil {
 		return p
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, f.host.Exe, "where")
 	cmd.Env = append(os.Environ(), "WSL_INTEROP="+interopSocket(top))
@@ -89,7 +97,7 @@ func (f *PaneFinder) ask(top uint32) *PaneRef {
 	if err != nil || json.Unmarshal(out, &p) != nil {
 		return nil // not kept: Windows may answer the next time
 	}
-	if os.MkdirAll(dir, 0o700) == nil {
+	if os.MkdirAll(dir, 0o700) == nil && (ours || os.Chmod(dir, 0o700) == nil) {
 		_ = platform.WriteFile(cache, out)
 		forgetPanes(dir, f.table)
 	}
