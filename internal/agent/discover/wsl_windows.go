@@ -246,9 +246,11 @@ func (s *Snapshot) addDistro(snap *wsl.Snapshot) {
 	found := Detect(programs, func(pid uint32) []string { return args[pid] })
 	for _, f := range found {
 		f.WSL = snap.Distro
-		f.Reported = snap.Proc(f.PID).Pane
-		f.ID = wsl.Host(snap.Distro) + "-" + f.ID
-		if q := snap.Proc(f.PID); q.Cwd != "" {
+		q := snap.Proc(f.PID)
+		f.Reported = q.Pane
+		// Linux counts the start in ticks, which Detect would round to nothing.
+		f.ID = fmt.Sprintf("%s-pid-%d-%x", wsl.Host(snap.Distro), f.PID, q.Start)
+		if q.Cwd != "" {
 			f.Cwd = platform.Clean(snap.Windows(q.Cwd))
 		}
 		if c := connect.ConnectionOf(f.Agent); c != nil {
