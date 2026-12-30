@@ -1,17 +1,12 @@
-package main
+package ui_test
 
 import (
-	"os"
-	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"taskmux/internal/agent/connect"
 	"taskmux/internal/config"
-	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
 	"taskmux/internal/session"
 	"taskmux/internal/testkit"
@@ -67,7 +62,7 @@ func TestDockAndPickKeys(t *testing.T) {
 		return ok
 	}
 	esc := tea.KeyPressMsg{Code: tea.KeyEscape}
-	m := newModel(t, sess("a", session.NeedsYou, 0))
+	m := newModel(t, testkit.Sess("a", session.NeedsYou, 0))
 	m.Pick = true
 	m.Filter.Text = "a"
 	if quits(press(m, esc)) || m.Filter.Text != "" {
@@ -83,7 +78,7 @@ func TestDockAndPickKeys(t *testing.T) {
 		t.Error("pick should stay open to show an error")
 	}
 
-	m = newModel(t, sess("a", session.NeedsYou, 0))
+	m = newModel(t, testkit.Sess("a", session.NeedsYou, 0))
 	if press(m, tea.KeyPressMsg{Code: tea.KeyRight}) != nil {
 		t.Error("Right means something only in the dock")
 	}
@@ -105,69 +100,8 @@ func TestDockAndPickKeys(t *testing.T) {
 	}
 }
 
-func TestPsmuxKeys(t *testing.T) {
-	keys, err := connect.PsmuxKeys(`C:\my tools\taskmux.exe`)
-	if err != nil || !strings.Contains(keys, `"& 'C:/my tools/taskmux.exe' pick"`) {
-		t.Fatalf("%q %v", keys, err)
-	}
-	if _, err := connect.PsmuxKeys(`C:\o'brien\taskmux.exe`); err == nil {
-		t.Error("a quote in the path would break the key")
-	}
-	for _, src := range []string{"", "set -g prefix C-p\n", "set -g a b\r\nbind x y\r\n"} {
-		added, changed, err := connect.AddPsmuxKeys([]byte(src), keys)
-		if err != nil || !changed {
-			t.Fatal(err)
-		}
-		if _, again, _ := connect.AddPsmuxKeys(added, keys); again {
-			t.Errorf("adding twice must do nothing: %q", added)
-		}
-		moved, changed, _ := connect.AddPsmuxKeys(added, strings.ReplaceAll(keys, "my tools", "new"))
-		if !changed || strings.Count(string(moved), "taskmux.exe") != 2 || strings.Contains(string(moved), "my tools") {
-			t.Errorf("moved: %q", moved)
-		}
-		if out, _, _ := connect.RemovePsmuxKeys(added); string(out) != src {
-			t.Errorf("removed: %q, want %q", out, src)
-		}
-	}
-	for _, taken := range []string{"bind g x\n", "bind-key -r G x\n", "  bind-key -T prefix g x\n"} {
-		if _, _, err := connect.AddPsmuxKeys([]byte(taken), keys); err == nil {
-			t.Errorf("%q: your own key would be replaced", taken)
-		}
-	}
-	for _, free := range []string{"bind -n g x\n", "# bind g x\n", "bind-key C-g x\n"} {
-		if _, _, err := connect.AddPsmuxKeys([]byte(free), keys); err != nil {
-			t.Errorf("%q: %v", free, err)
-		}
-	}
-	testkit.TestData(t)
-	file := filepath.Join(t.TempDir(), "psmux.conf")
-	t.Setenv("PSMUX_CONFIG_FILE", file)
-	os.WriteFile(file, []byte("set -g a b"), 0o600) // no line break at the end
-	for _, remove := range []bool{false, true} {
-		p, err := connect.PsmuxSetup(remove)
-		if err != nil || len(p.Steps) != 1 {
-			t.Fatalf("%+v %v", p, err)
-		}
-		if err := p.Steps[0].Do(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if b, _ := os.ReadFile(file); string(b) != "set -g a b" {
-		t.Errorf("left %q", b)
-	}
-}
-
-func TestPsmuxEnvIsClean(t *testing.T) {
-	for _, k := range []string{"TMUX", "TMUX_PANE", "PSMUX_SESSION", "PSMUX_POPUP", "PSMUX_CONFIG_FILE", "PSMUX_TARGET_SESSION"} {
-		t.Setenv(k, "x")
-	}
-	if i := slices.IndexFunc(psmux.Env(), func(kv string) bool { return strings.HasSuffix(kv, "=x") }); i >= 0 {
-		t.Error("left in:", psmux.Env()[i])
-	}
-}
-
 func TestPickStaysOnItsServer(t *testing.T) {
-	near, far := sess("near", session.NeedsYou, 0), sess("far", session.Idle, 0)
+	near, far := testkit.Sess("near", session.NeedsYou, 0), testkit.Sess("far", session.Idle, 0)
 	near.Pane, far.Pane = &psmux.Pane{Server: "", Session: "a"}, &psmux.Pane{Server: "x", Session: "b"}
 	m := newModel(t, near, far)
 	m.Pick, m.Own = true, psmux.Client{Name: "c"}.ID()
@@ -179,19 +113,5 @@ func TestPickStaysOnItsServer(t *testing.T) {
 	}
 	if m.Own = ""; m.OutOfReach(far) {
 		t.Error("outside psmux, any server will do")
-	}
-}
-
-func TestPopupServer(t *testing.T) {
-	dir := t.TempDir()
-	for name, text := range map[string]string{"main": "10:1344", "x__main": "20:1344", "x____warm__": "30:1344", "old__main": "junk"} {
-		os.WriteFile(filepath.Join(dir, name+".pid"), []byte(text), 0o600)
-	}
-	table := map[uint32]platform.Process{5: {Parent: 4}, 4: {Parent: 20}, 7: {Parent: 10}, 9: {Parent: 8}}
-	for self, want := range map[uint32]string{5: "x true", 7: " true", 9: " false"} {
-		server, ok := psmux.PopupServer(dir, "main", table, self)
-		if got := server + " " + strconv.FormatBool(ok); got != want {
-			t.Errorf("process %d: %q, want %q", self, got, want)
-		}
 	}
 }

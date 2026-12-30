@@ -1,10 +1,11 @@
-package config
+package config_test
 
 import (
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"taskmux/internal/config"
 	"taskmux/internal/testkit"
 )
 
@@ -23,9 +24,9 @@ func TestEditorSettings(t *testing.T) {
 		{`{"editor": {"name": "vscode", "open": "window"}}`, "code", false},
 	} {
 		testkit.Put(t, path, c.text)
-		cfg, err := UpdateConfig(func(*Config) {}) // it has to survive being written
+		cfg, err := config.UpdateConfig(func(*config.Config) {}) // it has to survive being written
 		if err == nil {
-			cfg, err = LoadConfig()
+			cfg, err = config.LoadConfig()
 		}
 		if err != nil {
 			t.Errorf("%s: %v", c.text, err)
@@ -46,7 +47,7 @@ func TestEditorSettings(t *testing.T) {
 		`{"name": "vscode", "open": "inline"}`: "window of its own",
 	} {
 		testkit.Put(t, path, `{"editor": `+text+`}`)
-		if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := config.LoadConfig(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", text, err)
 		}
 	}

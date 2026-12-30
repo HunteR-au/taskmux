@@ -1,34 +1,15 @@
-package main
+package report_test
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"taskmux/internal/agent/connect"
 	"taskmux/internal/agent/report"
 	"taskmux/internal/testkit"
 )
-
-// send passes one hook call to saveHook, as if this test were the agent.
-func sendHook(t *testing.T, agent, event, input string, at int64) {
-	t.Helper()
-	if err := report.SaveHook(agent, event, strings.NewReader(input), uint32(os.Getpid()), at, t0.Add(time.Duration(at)*time.Second)); err != nil {
-		t.Fatalf("%s %s: %v", agent, event, err)
-	}
-}
-
-func onlyRow() string {
-	got := report.CollectReported()
-	if len(got) == 0 {
-		return "none"
-	}
-	return strings.TrimSpace(got[0].ID + " " + got[0].Status.String() + " " + got[0].Reason)
-}
 
 func TestHookEvents(t *testing.T) {
 	type step struct{ event, input, want string }
@@ -75,8 +56,8 @@ func TestHookEvents(t *testing.T) {
 		t.Run(agent, func(t *testing.T) {
 			testkit.TestData(t)
 			for i, s := range steps {
-				sendHook(t, agent, s.event, s.input, int64(i+1))
-				if got := onlyRow(); got != s.want {
+				testkit.SendHook(t, agent, s.event, s.input, int64(i+1))
+				if got := testkit.OnlyRow(); got != s.want {
 					t.Fatalf("step %d, %s: got %q, want %q", i+1, s.event, got, s.want)
 				}
 			}
@@ -86,18 +67,18 @@ func TestHookEvents(t *testing.T) {
 
 func TestLateHookIsIgnored(t *testing.T) {
 	dir := testkit.TestData(t)
-	sendHook(t, "gemini", "AfterAgent", `{"session_id":"a","cwd":"C:\\x"}`, 10)
-	sendHook(t, "gemini", "AfterTool", `{"session_id":"a"}`, 9)
-	if got := onlyRow(); got != "a idle" || report.CollectReported()[0].Cwd != `C:\x` {
+	testkit.SendHook(t, "gemini", "AfterAgent", `{"session_id":"a","cwd":"C:\\x"}`, 10)
+	testkit.SendHook(t, "gemini", "AfterTool", `{"session_id":"a"}`, 9)
+	if got := testkit.OnlyRow(); got != "a idle" || report.CollectReported()[0].Cwd != `C:\x` {
 		t.Errorf("got %q", got)
 	}
 	for _, bad := range []string{`{"session_id":"../../x"}`, `{`, ``} {
-		if err := report.SaveHook("gemini", "AfterTool", strings.NewReader(bad), uint32(os.Getpid()), 11, t0); err == nil {
+		if err := report.SaveHook("gemini", "AfterTool", strings.NewReader(bad), uint32(os.Getpid()), 11, testkit.T0); err == nil {
 			t.Errorf("%s: want an error", bad)
 		}
 	}
-	if files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json")); len(files) != 1 || onlyRow() != "a idle" {
-		t.Errorf("files = %v, row = %q", files, onlyRow())
+	if files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json")); len(files) != 1 || testkit.OnlyRow() != "a idle" {
+		t.Errorf("files = %v, row = %q", files, testkit.OnlyRow())
 	}
 }
 
@@ -118,32 +99,5 @@ func TestHookAnswers(t *testing.T) {
 				t.Errorf("%v: printed %q (%v)", c, out, err)
 			}
 		}
-	}
-}
-
-func TestPiPlugin(t *testing.T) {
-	runPluginTest(t, connect.PiPlugin, "internal/agent/connect/plugins/pi_test.mjs", 9)
-}
-
-func runPluginTest(t *testing.T, plugin, script string, want int) {
-	t.Helper()
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed")
-	}
-	data := testkit.TestData(t)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "plugin.mjs")
-	if err := os.WriteFile(file, []byte(connect.PluginFor(plugin, exe)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(node, script, file, data)
-	time.AfterFunc(50*time.Second, func() { _ = cmd.Process.Kill() })
-	out, err := cmd.CombinedOutput()
-	if err != nil || strings.Contains(string(out), "FAIL") || strings.Count(string(out), "ok ") != want {
-		t.Errorf("want %s checks: %v\n%s", strconv.Itoa(want), err, out)
 	}
 }

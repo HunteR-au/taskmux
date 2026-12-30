@@ -1,4 +1,4 @@
-package main
+package discover_test
 
 import (
 	"os"
@@ -50,7 +50,7 @@ func TestLook(t *testing.T) {
 
 func TestScreenIsNotedUntilTheNextReport(t *testing.T) {
 	dir := testkit.TestData(t)
-	sendHook(t, "cursor", "beforeSubmitPrompt", `{"conversation_id":"a"}`, 1)
+	testkit.SendHook(t, "cursor", "beforeSubmitPrompt", `{"conversation_id":"a"}`, 1)
 	files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json"))
 	if len(files) != 1 {
 		t.Fatal(files)
@@ -59,18 +59,18 @@ func TestScreenIsNotedUntilTheNextReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !discover.NoteScreen(files[0], r, "waiting", report.PermissionPrompt, t0.Add(time.Minute)) {
+	if !discover.NoteScreen(files[0], r, "waiting", report.PermissionPrompt, testkit.T0.Add(time.Minute)) {
 		t.Fatal("not stored")
 	}
 	s := report.CollectReported()[0]
 	if s.Status != session.NeedsYou || !s.Seen || s.StatusText() != "~ "+report.PermissionPrompt && s.StatusText() != "~"+report.PermissionPrompt {
 		t.Errorf("status = %v %q", s.Status, s.StatusText())
 	}
-	if noted, _ := report.ReadRecord(files[0]); discover.NoteScreen(files[0], noted, "waiting", report.PermissionPrompt, t0.Add(2*time.Minute)) {
+	if noted, _ := report.ReadRecord(files[0]); discover.NoteScreen(files[0], noted, "waiting", report.PermissionPrompt, testkit.T0.Add(2*time.Minute)) {
 		t.Error("the same thing again must not restart its clock")
 	}
-	sendHook(t, "cursor", "stop", `{"conversation_id":"a"}`, 2)
-	if discover.NoteScreen(files[0], r, "working", "", t0) {
+	testkit.SendHook(t, "cursor", "stop", `{"conversation_id":"a"}`, 2)
+	if discover.NoteScreen(files[0], r, "working", "", testkit.T0) {
 		t.Error("a look from before the last report must be dropped")
 	}
 	if s := report.CollectReported()[0]; s.Status != session.Idle || s.Seen {

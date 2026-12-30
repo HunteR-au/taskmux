@@ -334,7 +334,7 @@ Settings for new worktrees are under [Start work](#start-work). Hide rules, the 
 | `platform` | Windows calls and other small helpers |
 | `testkit` | Helpers that the tests of several folders share |
 
-Tests sit beside the code they test. The ones at the top level cover several folders together.
+Tests sit beside the code they test.
 
 ## Test
 

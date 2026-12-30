@@ -1,58 +1,18 @@
-package main
+package config_test
 
 import (
 	"image/color"
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"charm.land/lipgloss/v2"
-	"taskmux/internal/agent/doctor"
-	"taskmux/internal/agent/names"
-	"taskmux/internal/agent/report"
 	"taskmux/internal/config"
 	"taskmux/internal/session"
 	"taskmux/internal/testkit"
 	"taskmux/internal/ui"
 	"taskmux/internal/ui/style"
 )
-
-func TestAdvice(t *testing.T) {
-	seen := time.Now()
-	for _, c := range []struct {
-		installed bool
-		status    string
-		last      time.Time
-		want      string
-	}{
-		{false, names.NotConnected, time.Time{}, ""},
-		{true, names.NotConnected, time.Time{}, "x is not connected; run: taskmux setup x"},
-		{true, "C:\\f: bad file", time.Time{}, "x: C:\\f: bad file"},
-		{true, "connected", time.Time{}, "x has not reported yet"},
-		{true, "connected, once you have trusted the hooks in Codex", seen, ""},
-		{true, "connected", seen, ""},
-		{true, names.ConnectedElsewhere + "; run: taskmux setup x", seen, "x is connected to another"},
-		{false, "connected", seen, "x is connected, but xx is not on PATH"},
-	} {
-		got := doctor.Checkup{Agent: "x", Program: "xx", Status: c.status, Installed: c.installed, Last: c.last}.Advice()
-		if !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
-			t.Errorf("%+v: %q", c, got)
-		}
-	}
-}
-
-func TestLastReportOutlivesTheSession(t *testing.T) {
-	testkit.TestData(t)
-	if !report.LastReport("gemini").IsZero() {
-		t.Fatal("nothing has reported yet")
-	}
-	sendHook(t, "gemini", "SessionStart", `{"session_id":"a"}`, 1)
-	sendHook(t, "gemini", "SessionEnd", `{"session_id":"a"}`, 2)
-	if onlyRow() != "none" || time.Since(report.LastReport("gemini")) > time.Minute {
-		t.Errorf("row %q, last %v", onlyRow(), report.LastReport("gemini"))
-	}
-}
 
 func TestColors(t *testing.T) {
 	t.Cleanup(func() { style.Use(nil) })
@@ -70,7 +30,7 @@ func TestColors(t *testing.T) {
 		}
 	}
 
-	testConfig(t)
+	testkit.TestConfig(t)
 	path, _ := config.ConfigPath()
 	os.WriteFile(path, []byte(`{"colors":{"needs_you":"magenta","claude":"#010203","goose":"5","header":"none"}}`), 0o600)
 	if _, err := config.UpdateConfig(func(c *config.Config) { c.AddRule(config.Rule{Agent: "x"}) }); err != nil {

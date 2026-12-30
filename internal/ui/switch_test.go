@@ -1,4 +1,4 @@
-package main
+package ui_test
 
 import (
 	"context"
@@ -21,7 +21,6 @@ import (
 // A stand-in for psmux: the test program under the name psmux.exe. It has one
 // window, and like psmux 3.4.0 it says nothing when a switch goes to the
 // server of a session that the window does not show.
-
 var fakeSessions = []string{"a", "b", "c"}
 
 func fakePsmux(args []string) {
@@ -73,7 +72,7 @@ func useFakePsmux(t *testing.T, ignore int) (shown func() string, sessions []*se
 	files := map[string][]byte{"psmux.exe": b, "shown": []byte("a"), "ignore": []byte(strconv.Itoa(ignore))}
 	for i, s := range fakeSessions {
 		files[filepath.Join(".psmux", s+".port")] = []byte(fakePort(s))
-		one := sess(s, session.Idle, time.Duration(i)*time.Minute)
+		one := testkit.Sess(s, session.Idle, time.Duration(i)*time.Minute)
 		one.Pane = &psmux.Pane{Session: s, ID: "%1", WindowID: "@1", PID: uint32(100 + i)}
 		sessions = append(sessions, one)
 	}

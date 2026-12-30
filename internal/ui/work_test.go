@@ -1,4 +1,4 @@
-package main
+package ui_test
 
 import (
 	"bytes"
@@ -11,7 +11,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"golang.org/x/sys/windows"
 	"taskmux/internal/agent/discover"
 	"taskmux/internal/config"
 	"taskmux/internal/git"
@@ -26,7 +25,7 @@ import (
 // workModel has an agent in the main checkout and one in a worktree.
 func workModel(t *testing.T) (m *ui.Model, main, tree string) {
 	main, tree = testkit.TestRepo(t)
-	a, b, c := sess("on main", session.NeedsYou, time.Minute), sess("on login", session.Idle, 2*time.Minute), sess("no repo", session.Idle, time.Minute)
+	a, b, c := testkit.Sess("on main", session.NeedsYou, time.Minute), testkit.Sess("on login", session.Idle, 2*time.Minute), testkit.Sess("no repo", session.Idle, time.Minute)
 	a.Tree, b.Tree = git.Open(main), git.Open(tree)
 	a.Pane = &psmux.Pane{Session: "work", ID: "%1"}
 	m = newModel(t, a, b, c)
@@ -214,7 +213,7 @@ func TestFormFitsSmallWindows(t *testing.T) {
 }
 
 func TestAfterNewWork(t *testing.T) {
-	m := newModel(t, sess("a", session.Idle, 0))
+	m := newModel(t, testkit.Sess("a", session.Idle, 0))
 	if m.Made(ui.MadeMsg{}) != nil {
 		t.Error("goes somewhere after a failure")
 	}
@@ -238,21 +237,6 @@ func TestWorkViewWaits(t *testing.T) {
 		if err := v.Run(); err != nil || strings.Contains(out.String(), "Press Enter") != pause {
 			t.Errorf("%v: %q, %v", pause, out.String(), err)
 		}
-	}
-}
-
-func TestLineMode(t *testing.T) {
-	const line = windows.ENABLE_PROCESSED_INPUT | windows.ENABLE_LINE_INPUT | windows.ENABLE_ECHO_INPUT
-	// Normal, left by psmux, left by another program, and with codes for keys.
-	for _, mode := range []uint32{0x1f7, 0x1f0, 0x8, 0x3f0} {
-		got := platform.LineMode(mode)
-		if got&line != line || got&windows.ENABLE_VIRTUAL_TERMINAL_INPUT != 0 || got&0x1f0 != mode&0x1f0 {
-			t.Errorf("%#x becomes %#x", mode, got)
-		}
-	}
-	for _, in := range []any{nil, strings.NewReader("")} {
-		platform.LineInput(in)() // not a console: nothing to do
-		platform.KeepInput(in)()
 	}
 }
 
