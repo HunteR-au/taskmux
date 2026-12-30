@@ -47,10 +47,15 @@ func Find(dir string) *Checkout {
 		return nil
 	}
 	dir = filepath.Clean(dir)
-	_, _, slow := wsl.FromShare(dir)
-	if !slow {
+	if _, _, slow := wsl.FromShare(dir); !slow {
 		return find(dir)
 	}
+	return findRemembered(dir)
+}
+
+// findRemembered is find for a folder where every look takes a moment: where
+// its checkout is, is remembered for a while.
+func findRemembered(dir string) *Checkout {
 	if root, ok := remembered(dir); ok {
 		if root == "" {
 			return nil

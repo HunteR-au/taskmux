@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -32,15 +33,26 @@ func pass(cmd *exec.Cmd, name string) {
 	}
 }
 
+// reach is what the distro calls a folder, when its git can be run there.
+func (s Side) reach(dir string) (string, error) {
+	linux := s.Path(dir)
+	switch {
+	case !wsl.ValidName(s.Distro):
+		return "", fmt.Errorf("%q is not a name that a distro can have", s.Distro)
+	case linux == "":
+		return "", errNoPath
+	case !running(s.Distro):
+		return "", errStopped(s.Distro)
+	}
+	return linux, nil
+}
+
 // inDistro runs the git of a distro. The folder is given to git, which stops
 // when it is not there.
 func (s Side) inDistro(ctx context.Context, dir string, args []string) *exec.Cmd {
-	linux := s.Path(dir)
-	switch {
-	case linux == "":
-		return errCommand(errNoPath)
-	case !running(s.Distro):
-		return errCommand(errStopped(s.Distro))
+	linux, err := s.reach(dir)
+	if err != nil {
+		return errCommand(err)
 	}
 	cmd := wsl.Command(ctx, s.Distro, append([]string{"git", "-C", linux}, args...)...)
 	cmd.Env = distroEnv()
@@ -48,12 +60,9 @@ func (s Side) inDistro(ctx context.Context, dir string, args []string) *exec.Cmd
 }
 
 func (s Side) shownInDistro(ctx context.Context, dir string, login bool, args []string) *exec.Cmd {
-	linux := s.Path(dir)
-	switch {
-	case linux == "":
-		return errCommand(errNoPath)
-	case !running(s.Distro):
-		return errCommand(errStopped(s.Distro))
+	linux, err := s.reach(dir)
+	if err != nil {
+		return errCommand(err)
 	}
 	var cmd *exec.Cmd
 	if login {

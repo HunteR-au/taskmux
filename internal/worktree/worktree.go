@@ -542,8 +542,10 @@ func (w *NewWork) Describe(out io.Writer, all bool) {
 		if w.Port > 0 {
 			line("Ports", fmt.Sprintf("%d to %d", w.Port, w.Port+config.PortsEach-1))
 		}
-		if w.shell != "" {
-			line("Shell", w.shell)
+		if shell, distro := w.ownShell(); distro != "" {
+			line("Shell", shell+" -d "+distro)
+		} else if shell != "" {
+			line("Shell", shell)
 		}
 		if len(w.Argv) > 0 {
 			line("Command", showCommand(w.Argv))

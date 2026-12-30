@@ -442,6 +442,9 @@ func TestNewAndFinishForAgentInDistro(t *testing.T) {
 // Ports that something in WSL listens on are found from a distro.
 func TestPortsOfWSL(t *testing.T) {
 	distro, _, _ := testkit.Distro(t)
+	if askAgents(context.Background(), distro) == nil {
+		t.Error("the distro did not say which agents it has")
+	}
 	ports := listening(context.Background(), distro)
 	if ports == nil {
 		t.Fatal("the distro did not say what listens")

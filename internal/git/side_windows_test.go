@@ -134,3 +134,48 @@ func TestShellQuote(t *testing.T) {
 		}
 	}
 }
+
+// Where the checkout of a folder is, is remembered; what is open there is not.
+func TestFindRemembers(t *testing.T) {
+	dir := t.TempDir()
+	put := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo, deep, other := filepath.Join(dir, "repo"), filepath.Join(dir, "repo", "a", "b"), filepath.Join(dir, "other")
+	put(filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+	put(filepath.Join(deep, "f.txt"), "")
+	put(filepath.Join(other, "f.txt"), "")
+	if c := findRemembered(deep); c == nil || c.Root != repo || c.Branch != "main" {
+		t.Fatalf("found %+v", c)
+	}
+	if c := findRemembered(other); c != nil && strings.HasPrefix(other, c.Root) {
+		t.Fatalf("found %+v", c)
+	}
+	// The branch is read every time.
+	put(filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/next\n")
+	if c := findRemembered(deep); c == nil || c.Branch != "next" {
+		t.Errorf("after a switch: %+v", c)
+	}
+	// A repo that is new below it, or where there was none, shows up later.
+	put(filepath.Join(repo, "a", ".git", "HEAD"), "ref: refs/heads/inner\n")
+	put(filepath.Join(other, ".git", "HEAD"), "ref: refs/heads/new\n")
+	if c := findRemembered(deep); c == nil || c.Root != repo {
+		t.Errorf("looked again: %+v", c)
+	}
+	if c := findRemembered(other); c != nil && c.Root == other {
+		t.Errorf("looked again: %+v", c)
+	}
+	// One that is gone is looked for again at once.
+	if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if c := findRemembered(deep); c == nil || c.Branch != "inner" {
+		t.Errorf("after the repo went: %+v", c)
+	}
+}
