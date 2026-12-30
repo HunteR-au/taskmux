@@ -76,6 +76,7 @@ type Config struct {
 	Folded     []string          `json:"folded,omitempty"` // groups folded in the interface
 	Dock       DockConfig        `json:"dock,omitzero"`
 	Colors     map[string]string `json:"colors,omitempty"` // see colors.go
+	Editor     EditorConfig      `json:"editor,omitzero"`
 
 	// For taskmux new.
 	Agent     string             `json:"agent,omitempty"`     // the one to start
@@ -170,6 +171,9 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 	if err := style.Check(cfg.Colors); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	if err := cfg.Editor.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if err := cfg.checkProjects(); err != nil {

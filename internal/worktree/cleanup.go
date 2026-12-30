@@ -37,15 +37,16 @@ func SessionConfig(branch string) string { return "branch." + branch + ".taskmux
 // OldWork is a worktree that is about to be merged or removed, and what is
 // going on in it.
 type OldWork struct {
-	Tree   *git.Checkout
-	main   *git.Checkout
-	head   string
-	files  []string // with uncommitted changes, as git status prints them
-	agents []*session.Session
-	Ends   []SessionRef  // psmux sessions that belong to it
-	Others []*psmux.Pane // panes in its folder that belong to other sessions
-	Inside bool          // we run in one of ends
-	here   bool          // our own folder is in it
+	Tree    *git.Checkout
+	main    *git.Checkout
+	head    string
+	files   []string // with uncommitted changes, as git status prints them
+	agents  []*session.Session
+	Ends    []SessionRef  // psmux sessions that belong to it
+	Others  []*psmux.Pane // panes in its folder that belong to other sessions
+	Inside  bool          // we run in one of ends
+	editors []openEditor  // in ends
+	here    bool          // our own folder is in it
 }
 
 // Inspect looks at a worktree, and refuses the ones that are never removed.
@@ -92,6 +93,15 @@ func Inspect(ctx context.Context, snap discover.Snapshot, tree *git.Checkout) (*
 		recorded = strings.TrimSpace(out)
 	}
 	w.addPanes(snap.Panes, recorded)
+	if len(w.Ends) > 0 {
+		var ending []*psmux.Pane
+		for _, p := range snap.Panes {
+			if slices.Contains(w.Ends, SessionRef{p.Server, p.Session}) {
+				ending = append(ending, p)
+			}
+		}
+		w.editors = openEditors(ending, programsIn(ending))
+	}
 	for _, s := range snap.Sessions {
 		if platform.InsideFolder(s.Cwd, tree.Root) {
 			w.agents = append(w.agents, s)
@@ -149,6 +159,9 @@ func (w *OldWork) Blocked(dropping bool) error {
 		case s.Status == session.Unknown:
 			return fmt.Errorf("cannot tell whether %s (%s) is done; close it first", s.Label(), s.Agent)
 		}
+	}
+	if len(w.editors) > 0 && !dropping {
+		return fmt.Errorf("%s; save your work and close it first", w.editors[0])
 	}
 	if len(w.Others) > 0 {
 		return fmt.Errorf("the psmux pane %s is in this folder; close it or go to another folder there", w.Others[0].Target())

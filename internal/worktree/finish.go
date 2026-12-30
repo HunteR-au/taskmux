@@ -280,12 +280,19 @@ func (w *OldWork) describeLoss(commits []string) {
 	if len(commits) > 0 {
 		fmt.Printf("  %s that no other branch has:\n%s\n", plural(fmt.Sprint(len(commits)), "commit"), listed(commits, 10))
 	}
-	if len(w.files)+len(commits) == 0 {
+	switch {
+	case len(w.files)+len(commits) > 0:
+	case len(w.editors) > 0:
+		fmt.Println("  All saved work is committed and on another branch.")
+	default:
 		fmt.Println("  No work is lost: everything is committed and on another branch.")
 	}
 	fmt.Println("  Files that git ignores are deleted too.")
 	for _, r := range w.Ends {
 		fmt.Println("  The psmux session", r.Name, "ends")
+	}
+	for _, e := range w.editors {
+		fmt.Printf("  %s; text that is not saved is lost\n", e)
 	}
 	for _, s := range w.agents {
 		fmt.Printf("  %s (%s) ends: %s\n", platform.Clean(s.Label()), s.Agent, s.StatusText())

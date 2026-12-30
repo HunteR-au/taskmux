@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"taskmux/internal/agent/discover"
+	"taskmux/internal/config"
 	"taskmux/internal/git"
 	"taskmux/internal/psmux"
 	"taskmux/internal/session"
@@ -260,6 +261,52 @@ func TestBusyAgentsBlock(t *testing.T) {
 		}
 		if got := w.Blocked(true) == nil; got != c.dropping {
 			t.Errorf("%v: drop %v", c, w.Blocked(true))
+		}
+	}
+}
+
+func TestOpenEditorsBlockFinish(t *testing.T) {
+	t.Parallel()
+	main, tree := testkit.TestRepo(t)
+	agent, shell := &psmux.Pane{Session: "s", Path: tree}, &psmux.Pane{Session: "s", Window: 1, Path: tree}
+	inMain := &psmux.Pane{Session: "s", Window: 2, Path: main}
+	bash := Program{`C:\Git\bin\bash.exe`, []string{"bash", "-l"}, 1}
+	hx := Program{`C:\x\hx.exe`, []string{"hx", "."}, 2}
+	vim := Program{`C:\Git\usr\bin\vim.exe`, []string{"vim", "COMMIT_EDITMSG"}, 3}
+	git1 := Program{`C:\Git\cmd\git.exe`, []string{"git", "commit"}, 4}
+	panes := []*psmux.Pane{agent, shell, inMain}
+	running := map[*psmux.Pane][]Program{agent: {bash, git1, vim}, shell: {bash, hx}, inMain: {hx}}
+
+	w := looked(t, tree, discover.Snapshot{Panes: []*psmux.Pane{agent, shell}})
+	if w.Blocked(false) != nil {
+		t.Fatal(w.Blocked(false))
+	}
+	w.editors = openEditors([]*psmux.Pane{agent, shell}, running)
+	if len(w.editors) != 2 || w.editors[0].name != "vim" || w.editors[1].name != "helix" {
+		t.Fatalf("found %v", w.editors)
+	}
+	if err := w.Blocked(false); err == nil || !strings.Contains(err.Error(), "vim is open in the psmux pane s:0.0; save") {
+		t.Errorf("finish: %v", err)
+	}
+	if err := w.Blocked(true); err != nil {
+		t.Errorf("drop asks instead: %v", err)
+	}
+	if got := openEditors([]*psmux.Pane{shell}, map[*psmux.Pane][]Program{shell: {bash}}); got != nil {
+		t.Errorf("found %v in a shell", got)
+	}
+
+	helix, vimEditor := &config.Editors[0], &config.Editors[1]
+	for _, c := range []struct {
+		root   string
+		editor *config.Editor
+		want   *psmux.Pane
+	}{
+		{tree, helix, shell},
+		{main, helix, inMain},
+		{tree, vimEditor, nil}, // git has that one open
+	} {
+		if got := editorPane(panes, running, git.Open(c.root), c.editor); got != c.want {
+			t.Errorf("%s in %s: %v", c.editor.Name, c.root, got)
 		}
 	}
 }

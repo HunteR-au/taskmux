@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,6 +74,52 @@ func TestFinishAndDropKeys(t *testing.T) {
 	press(m, "down")
 	if press(m, "f"); m.Mode != ui.ModeList || !strings.Contains(m.Message, "does not work in a git repo") {
 		t.Errorf("no repo: %q", m.Message)
+	}
+}
+
+func TestEditorKey(t *testing.T) {
+	m, _, _ := workModel(t)
+	says := func(want string) {
+		t.Helper()
+		if cmd := press(m, "v"); cmd != nil || !m.IsError || !strings.Contains(m.Message, want) {
+			t.Errorf("%q, want %q", m.Message, want)
+		}
+	}
+	says(`"editor": {"name": "helix"}`)
+	m.Cfg.Editor = config.EditorConfig{Name: "helix"}
+	for range 2 { // the main checkout, and a worktree
+		if cmd := press(m, "v"); cmd == nil {
+			t.Error("does nothing")
+		} else if msg, ok := cmd().(ui.ScreenMsg); !ok || msg.Done(nil) != (ui.WorkedMsg{}) {
+			t.Errorf("%#v", msg)
+		}
+		press(m, "down")
+	}
+	says("does not work in a git repo")
+	m.Cfg.Editor.Open = config.OpenWindow
+	press(m, "up")
+	says(`is not in psmux, so there is no place for a window; "open": "inline" works here`)
+	press(m, "up")
+	if press(m, "v") == nil || m.Message != "" {
+		t.Errorf("no window: %q", m.Message)
+	}
+	m.Cfg.Editor = config.EditorConfig{Name: "vscode"}
+	if press(m, "down", "v") == nil || m.Message != "Opening vscode in feat/login" {
+		t.Errorf("no VS Code: %q", m.Message)
+	}
+
+	if m.Update(ui.EditedMsg{Name: "vscode in x"}); m.Message != "Opened vscode in x" {
+		t.Error(m.Message)
+	}
+	if m.Update(ui.EditedMsg{Err: errors.New("gone")}); m.Message != "gone" || !m.IsError {
+		t.Error(m.Message)
+	}
+	if _, cmd := m.Update(ui.EditedMsg{Name: "helix in x", Pane: &psmux.Pane{}}); cmd == nil {
+		t.Error("does not go to the window")
+	}
+	m.Pick = true
+	if _, cmd := m.Update(ui.EditedMsg{Name: "vscode in x"}); cmd == nil || cmd() != (tea.QuitMsg{}) {
+		t.Error("the picker stays open")
 	}
 }
 

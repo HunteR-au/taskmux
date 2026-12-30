@@ -60,7 +60,12 @@ type (
 	detachedMsg struct{ err error }
 	settleMsg   int                 // our size has not changed for a moment
 	dockedMsg   struct{ err error } // the dock was rearranged
-	diffedMsg   struct {
+	EditedMsg   struct {
+		Name string      // the editor, and what is open in it
+		Pane *psmux.Pane // where it is, when that is a psmux window
+		Err  error
+	}
+	diffedMsg struct {
 		none string
 		err  error
 	}
@@ -209,6 +214,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.besides()
 	case MadeMsg:
 		return m, m.Made(msg)
+	case EditedMsg:
+		switch {
+		case msg.Err != nil:
+			m.fail(msg.Err)
+		case msg.Pane != nil:
+			return m, m.GoTo(&session.Session{Name: msg.Name, Pane: msg.Pane})
+		case m.Pick:
+			return m, tea.Quit
+		default:
+			m.say("Opened " + msg.Name)
+		}
 	case diffedMsg:
 		if msg.err != nil {
 			m.fail(msg.err)
@@ -489,6 +505,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return m.GoTo(s)
 	case "d":
 		return m.diff(m.Current())
+	case "v":
+		return m.edit(m.Current())
 	case "w":
 		m.startForm()
 	case "f":
@@ -628,6 +646,46 @@ func (m *Model) diff(s *session.Session) tea.Cmd {
 	return m.onScreen(v, func(err error) tea.Msg { return diffedMsg{v.None, err} })
 }
 
+// edit opens the checkout that the session works in, in the editor from the
+// settings.
+func (m *Model) edit(s *session.Session) tea.Cmd {
+	if s == nil {
+		return nil
+	}
+	tree, editor := s.Tree, m.Cfg.Editor.Editor()
+	switch {
+	case tree == nil:
+		m.fail(errors.New(s.Label() + " does not work in a git repo"))
+		return nil
+	case editor == nil:
+		path, _ := config.ConfigPath()
+		m.fail(errors.New(`No editor yet. Put "editor": {"name": "helix"} (or vim, vscode) in ` + path))
+		return nil
+	case m.Cfg.Editor.Inline():
+		v := &worktree.EditorView{Tree: tree, Editor: editor}
+		return m.onScreen(v, func(err error) tea.Msg { return WorkedMsg{err} })
+	}
+	name := editor.Name + " in " + tree.Branch
+	if !editor.Terminal {
+		m.say("Opening " + name)
+		return func() tea.Msg {
+			return EditedMsg{Name: name, Err: worktree.OpenOwnWindow(context.Background(), tree, editor)}
+		}
+	}
+	switch {
+	case s.Pane == nil:
+		m.fail(errors.New(s.Label() + ` is not in psmux, so there is no place for a window; "open": "inline" works here`))
+		return nil
+	case m.OutOfReach(s):
+		m.fail(errors.New(s.Label() + " is on another psmux server, which this window cannot show"))
+		return nil
+	}
+	return func() tea.Msg {
+		p, err := worktree.OpenEditorWindow(context.Background(), tree, editor, s.Pane)
+		return EditedMsg{name, p, err}
+	}
+}
+
 // openHere shows the session in this window until you detach.
 func (m *Model) openHere(s *session.Session) tea.Cmd {
 	if s == nil {
@@ -760,6 +818,7 @@ Alt+a      hide or show the list
 n          go to longest waiting
 w          new work
 d          show changes
+v          open in your editor
 f          finish: merge or PR
 D          drop without merging
 Tab        next group
@@ -783,7 +842,8 @@ Tab           next group        t   choose which psmux
 Space         fold group            window to switch
 w             new work          f   finish: merge, or
 d             show changes          pull request
-q             quit              D   drop without merging
+v             open in your      D   drop without merging
+              editor            q   quit
 
 Press any key to go back.`
 
@@ -952,10 +1012,10 @@ func (m *Model) keyLine() string {
 		return grey.Render("Enter go · n next · ? help")
 	}
 	if m.Pick {
-		return grey.Render(KeysThatFit(m.Width, "Enter go", "n next waiting", "w new work", "d changes", "f finish", "x hide", "/ filter", "Esc close", "? help"))
+		return grey.Render(KeysThatFit(m.Width, "Enter go", "n next waiting", "w new work", "d changes", "v editor", "f finish", "x hide", "/ filter", "Esc close", "? help"))
 	}
 	if m.Dock != nil {
-		return grey.Render(KeysThatFit(m.Width, "Enter go", "Right show", "n next waiting", "w new work", "d changes", "f finish", "e edge", "? help", "q close"))
+		return grey.Render(KeysThatFit(m.Width, "Enter go", "Right show", "n next waiting", "w new work", "d changes", "v editor", "f finish", "e edge", "? help", "q close"))
 	}
-	return grey.Render(KeysThatFit(m.Width, "Enter go", "n next waiting", "w new work", "d changes", "f finish", "x hide", "/ filter", "? help", "q quit"))
+	return grey.Render(KeysThatFit(m.Width, "Enter go", "n next waiting", "w new work", "d changes", "v editor", "f finish", "x hide", "/ filter", "? help", "q quit"))
 }

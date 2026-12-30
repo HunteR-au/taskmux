@@ -41,6 +41,7 @@ Rows of agents that work in a git repo show the branch and how many lines it add
 - The count starts where the branch left the repo's main branch. It includes uncommitted work and new files that git does not ignore. On the main branch itself, only uncommitted work counts.
 - Counts are updated about every 10 seconds, and less often in large repos.
 - `d`, or `taskmux diff`, shows the changes with git's own diff and pager, so your git settings apply. `q` goes back to the list.
+- `v` opens the worktree in your editor. Choose one under [Settings](#settings).
 - In a worktree, the folder column shows the name of the repo.
 
 Two groups come from this:
@@ -164,6 +165,7 @@ Without a branch, these mean the worktree of the current folder. They work on an
 - **Files that git ignores are deleted too,** such as `.env` or build output.
 - Run from inside the worktree's own session, the window goes to the main checkout's session if that is open in the same psmux, or else to another session. The session then ends.
 - An agent that is open there outside that session, for example in the desktop app, has to be closed first. So does a pane of another session.
+- `finish` and `clean` also wait for helix or vim to be closed in that session, because text that is not saved would be lost. `drop` names them and asks.
 - When a program still uses the folder, the folder and the branch stay. `taskmux` and `taskmux doctor` show that for a day. Close the program and run the command again.
 - The last commit of everything removed is in `~/.taskmux/removed.txt`. `git branch <name> <commit>` brings it back; git keeps such commits for some weeks.
 
@@ -175,6 +177,7 @@ These work in `ui`, `dock` and `pick`:
 |---|---|
 | `w` | New work, in the repo of the selected row. A form asks for the branch, the task, whether to fork, and whether to move uncommitted changes. `Tab` goes to the next line, `Space` ticks a box, `Enter` starts |
 | `d` | Show the changes |
+| `v` | Open the worktree in your [editor](#editor). In the main checkout, that opens |
 | `f` | Finish the selected worktree: then `m` merges it, `p` opens a pull request |
 | `D` | Drop the selected worktree. Shows what would be lost, and asks |
 
@@ -295,6 +298,22 @@ Settings for new worktrees are under [Start work](#start-work). Hide rules, the 
 - **Parts:** `needs_you`, `ready`, `idle`, `working`, `unknown`, `warning`, `text`, `branch`, `dim`, and the backgrounds `header` and `selected`. Or the name of an agent.
 - **Colours:** `#ff7b72`, a terminal colour number (0-255), a name such as `red` or `bright-red`, or `none` for the terminal's own.
 - An open window picks up changes by itself. Set `NO_COLOR` to turn all colours off.
+
+### Editor
+
+`v` opens the selected worktree in the editor that you choose here:
+
+```json
+{ "editor": { "name": "helix", "open": "inline" } }
+```
+
+| `name` | `open` |
+|---|---|
+| `helix`, `vim` | `inline`, unless you say otherwise: in place of the list, which comes back when you quit. In the dock it gets the whole window. `window`: a new psmux window in the session of that worktree |
+| `vscode` | Always a window of its own |
+
+- `hx`, `vim` or `code` has to be on PATH.
+- With `window`, `v` goes to the editor if it has that worktree open already. The window closes when you quit the editor. A row that is not in psmux has no session for it, so only `inline` works there.
 
 ## Code layout
 

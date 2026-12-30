@@ -103,6 +103,7 @@ Programs such as psmux can leave a console in a mode where `Enter` does not end 
 | `Enter` | Go to the selected agent |
 | `n` | Go to the agent that has waited longest, or else has been ready longest |
 | `d` | Show what changed. In the dock the list takes the whole window meanwhile |
+| `v` | Open the checkout in the editor from the settings: helix or vim in place of the list or in a psmux window of that session, VS Code in its own window |
 | `w` | New work: a form for the branch, the task, `--fork` and `--with-changes` |
 | `f` | Finish the selected worktree: `m` merges, `p` opens a pull request |
 | `D` | Drop the selected worktree, after a question |
@@ -119,6 +120,8 @@ Programs such as psmux can leave a console in a mode where `Enter` does not end 
 - The selection follows the session, not the row number, so a refresh never moves it onto a different agent. Row numbers stay fixed while a key is being handled.
 - `f` and `D` run `taskmux finish` and `taskmux drop` in place of the list, on an empty screen, so every check and question is the same. They are separate processes, because the one that finishes work has to end before its own session can.
 - `w` does the work of `taskmux new` in the same process, because the new pane is needed to go to it. It copies the window that the form named, or stops when that agent is gone.
+- `v` starts the editor in the folder and gives it `.`, so a folder name never goes through the `.cmd` file of VS Code. VS Code is started without the variables of psmux and Claude Code. A new psmux window runs the editor itself, without a shell, so it closes with it.
+- An editor in a session that `finish` or `clean` would end stops them; `drop` lists it. Any `hx` or `vim` in a pane counts, also one that git has started for a message.
 - When the picker's popup belongs to the session that ends, Windows gives it 5 seconds to close, and it holds the folder until then. So the helper waits up to 10.
 - The mouse works too: click to select, double-click to go.
 - Rows without a psmux pane can be selected, but `Enter` explains why it cannot go there.
