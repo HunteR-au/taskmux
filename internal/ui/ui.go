@@ -675,15 +675,26 @@ func (m *Model) edit(s *session.Session) tea.Cmd {
 		path, _ := config.ConfigPath()
 		m.fail(errors.New(`No editor yet. Put "editor": {"name": "helix"} (or vim, vscode) in ` + path))
 		return nil
-	case m.Cfg.Editor.Inline():
-		v := &worktree.EditorView{Tree: tree, Editor: editor}
+	}
+	// In a distro of WSL when the checkout is there, or the agent is and can
+	// reach it.
+	mount := ""
+	if look := m.Snap.WSL[s.WSL]; look != nil {
+		mount = look.Mount
+	}
+	place := worktree.PlaceEditor(m.Cfg.Editor, tree, s.WSL, mount)
+	if m.Cfg.Editor.Inline() {
+		v := &worktree.EditorView{Tree: tree, Editor: editor, Place: place}
 		return m.onScreen(v, func(err error) tea.Msg { return WorkedMsg{err} })
 	}
 	name := editor.Name + " in " + tree.Branch
+	if place.Distro != "" {
+		name += " (" + place.String() + ")"
+	}
 	if !editor.Terminal {
 		m.say("Opening " + name)
 		return func() tea.Msg {
-			return EditedMsg{Name: name, Err: worktree.OpenOwnWindow(context.Background(), tree, editor)}
+			return EditedMsg{Name: name, Err: worktree.OpenOwnWindow(context.Background(), tree, editor, place)}
 		}
 	}
 	switch {
@@ -694,9 +705,9 @@ func (m *Model) edit(s *session.Session) tea.Cmd {
 		m.fail(errors.New(s.Label() + " is on another psmux server, which this window cannot show"))
 		return nil
 	}
-	beside := s.Pane
+	beside, distros := s.Pane, m.Snap.WSL
 	return func() tea.Msg {
-		p, err := worktree.OpenEditorWindow(context.Background(), tree, editor, beside)
+		p, err := worktree.OpenEditorWindow(context.Background(), tree, editor, place, beside, distros)
 		return EditedMsg{name, p, err}
 	}
 }

@@ -11,11 +11,15 @@ import (
 type EditorConfig struct {
 	Name string `json:"name,omitempty"`
 	Open string `json:"open,omitempty"` // OpenInline or OpenWindow; otherwise what suits the editor
+	WSL  string `json:"wsl,omitempty"`  // WSLAuto or WSLNever; otherwise WSLAuto
 }
 
 const (
 	OpenInline = "inline" // in place of the list
 	OpenWindow = "window" // of psmux, or the editor's own
+
+	WSLAuto  = "auto"  // in a distro of WSL, for a checkout or an agent that is in one
+	WSLNever = "never" // always the editor of Windows
 )
 
 // Editor is a program that can open a folder.
@@ -47,8 +51,14 @@ func (c EditorConfig) Inline() bool {
 	return e != nil && e.Terminal && c.Open != OpenWindow
 }
 
+// InWSL reports whether the editor may open a checkout in a distro of WSL.
+func (c EditorConfig) InWSL() bool { return c.WSL != WSLNever }
+
 func (c EditorConfig) check() error {
-	if c == (EditorConfig{}) {
+	if c.WSL != "" && c.WSL != WSLAuto && c.WSL != WSLNever {
+		return fmt.Errorf("editor: wsl must be %s or %s, not %q", WSLAuto, WSLNever, c.WSL)
+	}
+	if c.Name == "" && c.Open == "" {
 		return nil
 	}
 	e := c.Editor()

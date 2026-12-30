@@ -22,6 +22,9 @@ func TestEditorSettings(t *testing.T) {
 		{`{"editor": {"name": "vim", "open": "inline"}}`, "vim", true},
 		{`{"editor": {"name": "vscode"}}`, "code", false},
 		{`{"editor": {"name": "vscode", "open": "window"}}`, "code", false},
+		{`{"editor": {"name": "vscode", "wsl": "auto"}}`, "code", false},
+		{`{"editor": {"name": "vim", "wsl": "never"}}`, "vim", true},
+		{`{"editor": {"wsl": "never"}}`, "", false},
 	} {
 		testkit.Put(t, path, c.text)
 		cfg, err := config.UpdateConfig(func(*config.Config) {}) // it has to survive being written
@@ -40,11 +43,18 @@ func TestEditorSettings(t *testing.T) {
 			t.Errorf("%s: %q, inline %v", c.text, program, cfg.Editor.Inline())
 		}
 	}
+	for setting, want := range map[string]bool{"": true, "auto": true, "never": false} {
+		if got := (config.EditorConfig{Name: "vim", WSL: setting}).InWSL(); got != want {
+			t.Errorf("wsl %q: %v", setting, got)
+		}
+	}
 	for text, want := range map[string]string{
 		`{"name": "emacs"}`:                    `one of helix, vim, vscode, not "emacs"`,
 		`{"open": "inline"}`:                   "name must be",
 		`{"name": "vim", "open": "tab"}`:       `not "tab"`,
 		`{"name": "vscode", "open": "inline"}`: "window of its own",
+		`{"name": "vim", "wsl": "always"}`:     `wsl must be auto or never, not "always"`,
+		`{"wsl": "Ubuntu"}`:                    `not "Ubuntu"`,
 	} {
 		testkit.Put(t, path, `{"editor": `+text+`}`)
 		if _, err := config.LoadConfig(); err == nil || !strings.Contains(err.Error(), want) {
