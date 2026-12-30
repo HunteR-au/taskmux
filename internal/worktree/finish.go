@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 	"taskmux/internal/agent/connect"
 	"taskmux/internal/agent/discover"
+	"taskmux/internal/config"
 	"taskmux/internal/git"
 	"taskmux/internal/platform"
 	"taskmux/internal/session"
@@ -502,7 +503,8 @@ func (w *OldWork) untouched(ctx context.Context, in string) bool {
 	return err != nil || strings.Contains(n, w.head)
 }
 
-// pullRequest pushes the branch and opens GitHub's page for a new one.
+// pullRequest pushes the branch and opens the page for a new one, on GitHub or
+// a GitLab.
 func (w *OldWork) pullRequest(ctx context.Context, base string) error {
 	for _, s := range w.agents {
 		if s.Status == session.Working || s.Status == session.NeedsYou {
@@ -510,6 +512,10 @@ func (w *OldWork) pullRequest(ctx context.Context, base string) error {
 		}
 	}
 	branch, dir := w.Tree.Branch, w.Tree.Root
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		return err
+	}
 	if in, _ := Landed(ctx, w.main.Root, w.head, base); in != "" {
 		return fmt.Errorf("everything in %s is already in %s", branch, in)
 	}
@@ -535,9 +541,9 @@ func (w *OldWork) pullRequest(ctx context.Context, base string) error {
 	if err := gitShown(ctx, dir, "push", "--set-upstream", remote, "refs/heads/"+branch+":refs/heads/"+branch); err != nil {
 		return errors.New("git push did not work, so there is nothing to open")
 	}
-	page := PullRequestPage(address("origin"), to, base, branch)
+	page := PullRequestPage(cfg, address("origin"), to, base, branch)
 	if page == "" {
-		fmt.Printf("Pushed %s to %s. It is not on github.com, so open the pull request there yourself.\n", branch, remote)
+		fmt.Printf("Pushed %s to %s. It is not on github.com or a GitLab that the settings name, so open the pull request there yourself.\n", branch, remote)
 		return nil
 	}
 	fmt.Printf("Pushed %s to %s. Opening %s\n", branch, remote, page)
@@ -560,12 +566,13 @@ func openPage(page string) error {
 
 var githubURL = regexp.MustCompile(`^(?:https?://(?:[^/@]+@)?github\.com/|ssh://git@(?:ssh\.)?github\.com(?::\d+)?/|git@github\.com:)([\w.-]+)/([\w.-]+?)(?:\.git)?/?$`)
 
-// PullRequestPage is GitHub's page for a new pull request, or "" when the repo
-// is somewhere else. The branch can be in a fork.
-func PullRequestPage(origin, pushed, base, branch string) string {
+// PullRequestPage is the page for a new pull request on GitHub, or for a new
+// merge request on gitlab.com or a GitLab of the settings. It is "" when the
+// repo is somewhere else. The branch can be in a fork.
+func PullRequestPage(cfg *config.Config, origin, pushed, base, branch string) string {
 	to, from := githubURL.FindStringSubmatch(origin), githubURL.FindStringSubmatch(pushed)
 	if from == nil {
-		return ""
+		return mergeRequestPage(cfg, pushed, base, branch)
 	}
 	if to == nil {
 		to = from
@@ -578,6 +585,53 @@ func PullRequestPage(origin, pushed, base, branch string) string {
 		head = from[1] + ":" + head
 	}
 	return "https://github.com/" + to[1] + "/" + to[2] + "/compare/" + escape(base) + "..." + head + "?expand=1"
+}
+
+var (
+	scpAddress  = regexp.MustCompile(`^(?:[^@/:]+@)?([^@/:]{2,}):(.+)$`) // one letter is a drive
+	gitLabPath  = regexp.MustCompile(`^[\w.-]+(?:/[\w.-]+)+$`)
+	sourceParam = url.QueryEscape("merge_request[source_branch]")
+	targetParam = url.QueryEscape("merge_request[target_branch]")
+)
+
+// mergeRequestPage is GitLab's page for a new merge request, in the project
+// that was pushed to. For a fork, GitLab offers the project it came from as
+// the target by itself. Nothing of a name or token in the address is used.
+func mergeRequestPage(cfg *config.Config, pushed, base, branch string) string {
+	var host, path, root string // root is known for an http address only
+	if u, err := url.Parse(pushed); err == nil && u.Host != "" {
+		switch u.Scheme {
+		case "http", "https":
+			root = u.Scheme + "://" + u.Host // with its port
+		case "ssh", "git+ssh":
+		default:
+			return ""
+		}
+		host, path = u.Hostname(), u.Path
+	} else if m := scpAddress.FindStringSubmatch(pushed); m != nil && !strings.Contains(pushed, "://") {
+		host, path = m[1], m[2]
+	}
+	g, ok := cfg.GitLabFor(host)
+	if !ok {
+		return ""
+	}
+	path = strings.Trim(strings.TrimSuffix(strings.TrimRight(path, "/"), ".git"), "/")
+	switch {
+	case g.URL != "":
+		// A GitLab below a folder has that folder in an http address too.
+		if u, err := url.Parse(g.URL); err == nil && root != "" {
+			if below := strings.Trim(u.Path, "/"); below != "" {
+				path = strings.TrimPrefix(path, below+"/")
+			}
+		}
+		root = strings.TrimRight(g.URL, "/")
+	case root == "":
+		root = "https://" + g.Host
+	}
+	if !gitLabPath.MatchString(path) {
+		return ""
+	}
+	return root + "/" + path + "/-/merge_requests/new?" + sourceParam + "=" + url.QueryEscape(branch) + "&" + targetParam + "=" + url.QueryEscape(base)
 }
 
 // gitShown runs a command in this window, so that git can ask for a password

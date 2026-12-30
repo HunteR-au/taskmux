@@ -83,6 +83,7 @@ type Config struct {
 	Colors     map[string]string `json:"colors,omitempty"` // see colors.go
 	Editor     EditorConfig      `json:"editor,omitzero"`
 	WSL        WSLConfig         `json:"wsl,omitzero"`
+	GitLab     []GitLabHost      `json:"gitlab,omitempty"` // for finish --pr
 
 	// For taskmux new.
 	Agent     string             `json:"agent,omitempty"`     // the one to start
@@ -218,6 +219,9 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if err := cfg.Editor.check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	if err := cfg.checkGitLab(); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if err := cfg.checkProjects(); err != nil {

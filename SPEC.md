@@ -334,6 +334,8 @@ The order is: check, merge, move windows to another session, end the session, ch
 - **Second check:** the commit and the list of uncommitted files must be the same as when you ran the command. Otherwise everything stays, because an agent can write something at the last moment. `bash.exe.stackdump` does not count; Git Bash leaves it when psmux ends it.
 - **From inside:** psmux ends everything below its panes, so a helper does the work. It is only safe once the `taskmux` that started it has ended, and it waits for that. It has no window, so its problems go to `~/.taskmux/last-cleanup-problem.txt`, which the list and `doctor` show.
 
+- **Pull request:** `finish --pr` pushes to `branch.<name>.pushRemote`, `remote.pushDefault` or `origin`, and makes the page from the address of that remote. For github.com it is `/compare/<base>...<branch>?expand=1` in the repo of `origin`. For gitlab.com and the hosts under `gitlab` in the settings it is `/-/merge_requests/new` in the project that was pushed to, with `merge_request[source_branch]` and `merge_request[target_branch]`; the target project of a fork needs its number, so that is left to GitLab. The pages are at the `url` of the settings, or else where an http remote is, or else at `https://<host>`. A name or token in the address is never put in the page.
+
 **Already merged** means one of these, for the base or its version on `origin`:
 
 1. The commit is in it. A branch that nobody committed on looks the same, so its reflog and the base's own line of commits tell the two apart.
@@ -342,7 +344,7 @@ The order is: check, merge, move windows to another session, end the session, ch
 
 A branch that was only deleted on `origin` proves nothing. `clean` offers it with the commits that would be lost.
 
-Tested in psmux 3.4.0 with a throwaway repo and a stand-in agent: finishing from inside and outside the session, conflicts, dropping, a folder in use, pushing to a local remote, and a squashed branch. Not tested: a push to GitHub and the page it opens, and a real agent in the session.
+Tested in psmux 3.4.0 with a throwaway repo and a stand-in agent: finishing from inside and outside the session, conflicts, dropping, a folder in use, pushing to a local remote, and a squashed branch. Not tested: a push to GitHub or a GitLab and the page it opens, and a real agent in the session.
 
 ## Session to pane
 

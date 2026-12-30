@@ -158,7 +158,7 @@ Without a branch, these mean the worktree of the current folder. They work on an
 | Command | Does |
 |---|---|
 | `taskmux finish [branch]` | Merges the branch into the one it came from, always with a merge commit. Then removes the worktree, its psmux session and the branch |
-| `taskmux finish [branch] --pr` | Pushes the branch and opens GitHub's page for a new pull request. The worktree stays |
+| `taskmux finish [branch] --pr` | Pushes the branch and opens the page for a new pull request on GitHub, or for a new merge request on [GitLab](#gitlab). The worktree stays |
 | `taskmux drop [branch]` | Removes all of it without merging. First lists the files and commits that would be lost, and asks |
 | `taskmux clean` | Fetches from `origin`, then offers every worktree whose work is already merged, one by one. It also finds squashed and rebased pull requests |
 
@@ -359,6 +359,19 @@ Settings for new worktrees are under [Start work](#start-work). Hide rules, the 
 - **WSL:** a checkout inside a distro, or one whose agent runs in a distro, opens there: helix and vim are the ones of the distro, and VS Code opens a window that is connected to it, which needs its WSL extension. `"wsl": "never"` beside `name` opens the editor of Windows instead.
 - A psmux window cannot be opened for a folder with one of `& % ; $ ( ) | < >` or a backquote in its name; `inline` can.
 - With `window`, `v` goes to the editor if it has that worktree open already. The window closes when you quit the editor. A row that is not in psmux has no session for it, so only `inline` works there.
+
+### GitLab
+
+`finish --pr` knows github.com and gitlab.com. Name a GitLab of your own here, and it opens the page for a new merge request there:
+
+```json
+{ "gitlab": [ { "host": "git.example.com" } ] }
+```
+
+- **`host`** is the name in the address of the remote that the branch is pushed to, without a port: `git.example.com` for `git@git.example.com:group/project.git`.
+- **`url`** is the address of its pages. Leave it out when that is `https://` and the host, or when the remote is an http address, which says it already. Set it when the pages are elsewhere than ssh, on another port or below a folder: `{ "host": "ssh.example.com", "url": "https://code.example.com/gitlab" }`.
+- The page is in the project that was pushed to. For a fork, GitLab offers the project it came from as the target.
+- For any other host, `finish --pr` only pushes.
 
 ## Code layout
 

@@ -62,3 +62,40 @@ func TestEditorSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestGitLabSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.json")
+	t.Setenv("TASKMUX_CONFIG", path)
+	testkit.Put(t, path, `{"gitlab": [{"host": "git.example.com"}, {"host": "Ssh.corp.test", "url": "https://code.corp.test/gitlab"}]}`)
+	cfg, err := config.UpdateConfig(func(*config.Config) {}) // it has to survive being written
+	if err == nil {
+		cfg, err = config.LoadConfig()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, ok := cfg.GitLabFor("ssh.CORP.test"); !ok || g.URL != "https://code.corp.test/gitlab" {
+		t.Errorf("got %+v, %v", g, ok)
+	}
+	if _, ok := cfg.GitLabFor("gitlab.com"); !ok {
+		t.Error("gitlab.com is not known")
+	}
+	if _, ok := cfg.GitLabFor("example.com"); ok {
+		t.Error("example.com was taken for a GitLab")
+	}
+	for text, want := range map[string]string{
+		`[{}]`:                                           "host 1: host is missing",
+		`[{"host": "https://git.test"}]`:                 "host must be a name",
+		`[{"host": "git.test:2222"}]`:                    "host must be a name",
+		`[{"host": "a"}, {"host": "A"}]`:                 "A is there twice",
+		`[{"host": "a", "url": "a.test"}]`:               "url must be an address",
+		`[{"host": "a", "url": "ssh://a"}]`:              "url must be an address",
+		`[{"host": "a", "url": "https://me:pw@a.test"}]`: "url must be an address",
+		`[{"host": "a", "url": "https://a.test/?x=1"}]`:  "url must be an address",
+	} {
+		testkit.Put(t, path, `{"gitlab": `+text+`}`)
+		if _, err := config.LoadConfig(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}

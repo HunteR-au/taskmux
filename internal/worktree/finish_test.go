@@ -475,13 +475,51 @@ func TestPullRequestPage(t *testing.T) {
 		{"https://github.com/o/r", "https://github.com/o/r", "fix#1 &a", "https://github.com/o/r/compare/main...fix%231%20&a?expand=1"},
 		{"https://github.com/o/r.git", "ssh://git@github.com/me/r.git", "x", "https://github.com/o/r/compare/main...me:x?expand=1"},
 		{"https://user@github.com/o/r.x.git", "https://user@github.com/o/r.x.git", "x", "https://github.com/o/r.x/compare/main...x?expand=1"},
-		{"https://gitlab.com/o/r.git", "https://gitlab.com/o/r.git", "x", ""},
+		{"https://bitbucket.org/o/r.git", "https://bitbucket.org/o/r.git", "x", ""},
 		{"https://evil.example/github.com/o/r", "https://evil.example/github.com/o/r", "x", ""},
 		{`C:\repos\r`, `C:\repos\r`, "x", ""},
 	} {
-		if got := PullRequestPage(c[0], c[1], "main", c[2]); got != c[3] {
+		if got := PullRequestPage(&config.Config{}, c[0], c[1], "main", c[2]); got != c[3] {
 			t.Errorf("%s: got %q, want %q", c[0], got, c[3])
 		}
+	}
+}
+
+func TestMergeRequestPage(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{GitLab: []config.GitLabHost{
+		{Host: "git.example.com"},
+		{Host: "ssh.corp.test", URL: "https://code.corp.test/"},
+		{Host: "below.test", URL: "http://below.test:8080/gitlab"},
+	}}
+	const query = "/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat%2Fx&merge_request%5Btarget_branch%5D=main"
+	for _, c := range [][3]string{
+		{"git@git.example.com:group/sub/r.git", "git@git.example.com:group/sub/r.git", "https://git.example.com/group/sub/r" + query},
+		{"ssh://git@GIT.example.com:2222/group/r.git", "ssh://git@GIT.example.com:2222/group/r.git", "https://git.example.com/group/r" + query},
+		{"https://me:secret@git.example.com:8443/group/r.git/", "https://me:secret@git.example.com:8443/group/r.git/", "https://git.example.com:8443/group/r" + query},
+		{"http://git.example.com/group/r", "http://git.example.com/group/r", "http://git.example.com/group/r" + query},
+		// The page is in the fork, which is what was pushed to.
+		{"git@git.example.com:group/r.git", "git@git.example.com:me/r.git", "https://git.example.com/me/r" + query},
+		{"git@github.com:o/r.git", "git@git.example.com:me/r.git", "https://git.example.com/me/r" + query},
+		{"git@ssh.corp.test:group/r.git", "git@ssh.corp.test:group/r.git", "https://code.corp.test/group/r" + query},
+		{"https://ssh.corp.test/group/r.git", "https://ssh.corp.test/group/r.git", "https://code.corp.test/group/r" + query},
+		{"git@below.test:group/r.git", "git@below.test:group/r.git", "http://below.test:8080/gitlab/group/r" + query},
+		{"http://below.test:8080/gitlab/group/r.git", "http://below.test:8080/gitlab/group/r.git", "http://below.test:8080/gitlab/group/r" + query},
+		{"git@gitlab.com:o/r.git", "git@gitlab.com:o/r.git", "https://gitlab.com/o/r" + query},
+		{"git@other.example.com:o/r.git", "git@other.example.com:o/r.git", ""},
+		{"https://evil.example/git.example.com/o/r", "https://evil.example/git.example.com/o/r", ""},
+		{"git@git.example.com:r.git", "git@git.example.com:r.git", ""},
+		{"git@git.example.com:o/r?x=1", "git@git.example.com:o/r?x=1", ""},
+		{"file://git.example.com/o/r", "file://git.example.com/o/r", ""},
+		{`C:\repos\r`, `C:\repos\r`, ""},
+	} {
+		if got := PullRequestPage(cfg, c[0], c[1], "main", "feat/x"); got != c[2] {
+			t.Errorf("%s: got %q, want %q", c[1], got, c[2])
+		}
+	}
+	want := "https://git.example.com/o/r/-/merge_requests/new?merge_request%5Bsource_branch%5D=fix%231+%26a&merge_request%5Btarget_branch%5D=release%2F1"
+	if got := PullRequestPage(cfg, "", "git@git.example.com:o/r", "release/1", "fix#1 &a"); got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

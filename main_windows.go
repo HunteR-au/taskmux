@@ -46,7 +46,7 @@ const usage = `taskmux - see which coding agents need you
       --dry-run                only show what would happen
   taskmux finish [branch]      merge it, then remove the worktree, its session
                                and the branch; without a name, in this folder
-      --pr                     push it and open a pull request page instead
+      --pr                     push it and open a pull or merge request page instead
   taskmux drop [branch]        remove it without merging; asks first
   taskmux clean                offer to remove worktrees that are merged
       --yes                    do not ask; for drop and clean
