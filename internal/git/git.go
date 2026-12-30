@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"taskmux/internal/platform"
+	"taskmux/internal/wsl"
 )
 
 // Checkout is a folder with a git branch in it: a repo's main checkout, or a
@@ -24,6 +25,7 @@ type Checkout struct {
 	Main   string // the main checkout's folder; empty for a bare repo
 	Branch string // or the start of a commit, in brackets
 	Linked bool
+	Distro string // the distro of WSL whose git it belongs to, see Side
 
 	GitDir string
 	Common string // the git folder that all checkouts of the repo share
@@ -38,12 +40,36 @@ func (c *Checkout) Repo() string {
 }
 
 // Find looks for the checkout that a folder is in. It only reads
-// files, because it runs at every refresh.
+// files, because it runs at every refresh. It never looks into a distro of
+// WSL that does not run.
 func Find(dir string) *Checkout {
-	if !filepath.IsAbs(dir) {
+	if dir = wsl.Canonical(dir); !filepath.IsAbs(dir) || !reachable(dir) {
 		return nil
 	}
-	for dir = filepath.Clean(dir); ; {
+	dir = filepath.Clean(dir)
+	_, _, slow := wsl.FromShare(dir)
+	if !slow {
+		return find(dir)
+	}
+	if root, ok := remembered(dir); ok {
+		if root == "" {
+			return nil
+		}
+		if c := Open(root); c != nil {
+			return c
+		}
+	}
+	c := find(dir)
+	if c == nil {
+		remember(dir, "")
+	} else {
+		remember(dir, c.Root)
+	}
+	return c
+}
+
+func find(dir string) *Checkout {
+	for {
 		if c := Open(dir); c != nil {
 			return c
 		}
@@ -56,22 +82,34 @@ func Find(dir string) *Checkout {
 }
 
 func Open(root string) *Checkout {
+	if root = wsl.Canonical(root); !reachable(root) {
+		return nil
+	}
 	dot := filepath.Join(root, ".git")
 	st, err := os.Stat(dot)
 	if err != nil {
 		return nil
 	}
 	c := &Checkout{Root: root, Main: root, GitDir: dot, Common: dot}
+	c.Distro, _, _ = wsl.FromShare(root)
 	if !st.IsDir() {
 		dir, ok := strings.CutPrefix(ReadLine(dot), "gitdir:")
 		if !ok {
 			return nil
 		}
-		c.GitDir = pathFrom(root, strings.TrimSpace(dir))
+		dir = strings.TrimSpace(dir)
+		if c.GitDir = pathFrom(root, dir); c.GitDir == "" {
+			return nil
+		}
+		if c.Distro == "" && linuxPath(dir) {
+			c.Distro = madeBy(c.GitDir)
+		}
 		c.Common = c.GitDir
 		// Without this file it is a submodule, which is a repo of its own.
 		if common := ReadLine(filepath.Join(c.GitDir, "commondir")); common != "" {
-			c.Common = pathFrom(c.GitDir, common)
+			if c.Common = pathFrom(c.GitDir, common); c.Common == "" {
+				return nil
+			}
 			c.Linked, c.Main = true, mainOf(c.Common)
 		}
 	}
@@ -112,7 +150,13 @@ func ReadLine(path string) string {
 	return strings.TrimSpace(line)
 }
 
+// pathFrom reads a path from one of git's files in base. The git of a distro
+// writes its own names for folders there; the result is the name that
+// Windows has, or "" when it has none.
 func pathFrom(base, p string) string {
+	if linuxPath(p) {
+		return fromLinux(base, p)
+	}
 	p = filepath.FromSlash(p)
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
@@ -122,6 +166,9 @@ func pathFrom(base, p string) string {
 
 // LinkedCheckouts lists the worktrees of a repo whose folder still exists.
 func LinkedCheckouts(common string) []*Checkout {
+	if !reachable(common) {
+		return nil
+	}
 	files, _ := filepath.Glob(filepath.Join(GlobEscape(common), "worktrees", "*", "gitdir"))
 	var out []*Checkout
 	for _, f := range files {
@@ -129,7 +176,11 @@ func LinkedCheckouts(common string) []*Checkout {
 		if dot == "" {
 			continue
 		}
-		if c := Open(filepath.Dir(pathFrom(filepath.Dir(f), dot))); c != nil && c.Linked {
+		at := pathFrom(filepath.Dir(f), dot)
+		if at == "" {
+			continue
+		}
+		if c := Open(filepath.Dir(at)); c != nil && c.Linked {
 			out = append(out, c)
 		}
 	}
@@ -152,39 +203,20 @@ func (c *Checkout) Used() time.Time {
 
 var ErrNoGit = errors.New("git: not found on PATH")
 
-// Run runs a command that only reads. It never takes git's locks, so it
-// cannot get in the way of an agent.
+// Run runs a command that only reads, with the git that the checkout in dir
+// belongs to.
 func Run(ctx context.Context, dir string, args ...string) (string, error) {
-	bin, err := exec.LookPath("git")
-	if err != nil {
-		return "", ErrNoGit
-	}
-	cmd := platform.QuietCommand(ctx, bin, append([]string{"-C", dir, "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"}, args...)...)
-	cmd.Env = Env("GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %s", args[0], platform.CommandError(err))
-	}
-	return string(out), nil
+	return SideOf(dir).Run(ctx, dir, args...)
 }
 
-// Command is for the cases that git and gitChange do not cover.
+// Command is for the cases that Run and Change do not cover.
 func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := platform.QuietCommand(ctx, "git", append([]string{"-C", dir, "-c", "core.quotepath=false"}, args...)...)
-	cmd.Env = Env()
-	return cmd
+	return SideOf(dir).Command(ctx, dir, args...)
 }
 
 // Change runs a command that changes something.
 func Change(ctx context.Context, dir string, args ...string) error {
-	if out, err := Command(ctx, dir, args...).CombinedOutput(); err != nil {
-		msg := platform.Clean(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return fmt.Errorf("git %s: %s", args[0], msg)
-	}
-	return nil
+	return SideOf(dir).Change(ctx, dir, args...)
 }
 
 // Env drops the variables that git sets for its own hooks, because they
@@ -308,7 +340,7 @@ func (c *Checkout) Count(ctx context.Context) (LineCount, error) {
 		if i == 500 { // probably something that should be ignored
 			break
 		}
-		n.Added += countLines(filepath.Join(c.Root, filepath.FromSlash(name)))
+		n.Added += countLines(c.file(name))
 	}
 	return n, nil
 }
@@ -397,23 +429,19 @@ func (c *Checkout) IndexWith(ctx context.Context, files []string) (path string, 
 	if err != nil {
 		return "", err
 	}
-	bin, err := exec.LookPath("git")
-	if err != nil {
-		return "", ErrNoGit
-	}
 	// An agent can have deleted or renamed a file since the list was made,
 	// and git add stops at the first one that is not there.
 	var there []string
 	for _, f := range files {
-		if _, err := os.Lstat(filepath.Join(c.Root, f)); err == nil {
+		if _, err := os.Lstat(c.file(f)); err == nil {
 			there = append(there, f)
 		}
 	}
 	if len(there) == 0 {
 		return path, nil
 	}
-	cmd := platform.QuietCommand(ctx, bin, "-C", c.Root, "--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul")
-	cmd.Env = Env("GIT_INDEX_FILE=" + path)
+	cmd := Command(ctx, c.Root, "--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul")
+	SetEnv(cmd, "GIT_INDEX_FILE="+path)
 	cmd.Stdin = strings.NewReader(strings.Join(there, "\x00") + "\x00")
 	if _, err = cmd.Output(); err != nil {
 		return "", fmt.Errorf("git add: %s", platform.CommandError(err))

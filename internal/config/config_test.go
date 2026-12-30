@@ -86,3 +86,49 @@ func TestConfigSurvivesAndIsNeverClobbered(t *testing.T) {
 		}
 	}
 }
+
+func TestFoldersInSettings(t *testing.T) {
+	for p, want := range map[string]bool{
+		`C:\src\api`:                         true,
+		`c:/src/api`:                         true,
+		`\\wsl.localhost\Ubuntu\home\me\api`: true,
+		`//wsl.localhost/Ubuntu/home/me/api`: true,
+		`\\wsl$\Ubuntu\home\me`:              true,
+		`\\server\share`:                     true,
+		`src\api`:                            false,
+		`\src\api`:                           false,
+		`/home/me/api`:                       false,
+		`C:api`:                              false,
+		`\\wsl.localhost`:                    false,
+		`\\\Ubuntu`:                          false,
+		``:                                   false,
+	} {
+		if got := config.FullPath(p); got != want {
+			t.Errorf("FullPath(%q) = %v", p, got)
+		}
+	}
+	testkit.TestConfig(t)
+	p, _ := config.ConfigPath()
+	write := func(text string) (*config.Config, error) {
+		os.WriteFile(p, []byte(text), 0o600)
+		return config.LoadConfig()
+	}
+	cfg, err := write(`{"worktrees": "//wsl.localhost/Ubuntu/home/me/wt/{repo}", "projects": {"\\\\wsl$\\Ubuntu\\home\\me\\api": {"agent": "codex"}, "//wsl.localhost/Ubuntu/mnt/g/web/": {"agent": "pi"}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both names of the share are one folder, and so is a drive behind it.
+	for main, agent := range map[string]string{`\\wsl.localhost\Ubuntu\home\me\api`: "codex", `G:\web`: "pi", `\\wsl.localhost\Debian\home\me\api`: ""} {
+		if got := cfg.Project(main).Agent; got != agent {
+			t.Errorf("project of %s has agent %q, want %q", main, got, agent)
+		}
+	}
+	for _, bad := range []string{`{"worktrees": "wt"}`, `{"worktrees": "/home/me/wt"}`, `{"projects": {"api": {}}}`, `{"projects": {"/home/me/api": {}}}`} {
+		if _, err := write(bad); err == nil {
+			t.Errorf("%s: want an error", bad)
+		}
+	}
+	if _, err := write(`{"worktrees": "{main}.wt"}`); err != nil {
+		t.Error(err)
+	}
+}

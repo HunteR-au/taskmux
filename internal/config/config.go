@@ -19,6 +19,7 @@ import (
 	"taskmux/internal/platform"
 	"taskmux/internal/session"
 	"taskmux/internal/ui/style"
+	"taskmux/internal/wsl"
 )
 
 const defaultCutoff = "12h"
@@ -129,21 +130,35 @@ const DefaultWorktrees = "{main}.worktrees"
 // Project finds the settings for a repo.
 func (c *Config) Project(main string) Project {
 	for dir, p := range c.Projects {
-		if platform.SameFolder(filepath.FromSlash(dir), main) {
+		if platform.SameFolder(wsl.Canonical(filepath.FromSlash(dir)), wsl.Canonical(main)) {
 			return p
 		}
 	}
 	return Project{}
 }
 
+// FullPath tells whether a folder of the settings is named in full, with
+// either kind of slash: on a drive, or on a share, such as the one of a distro
+// of WSL (\\wsl.localhost\Ubuntu\home\me\repo). The helper in a distro reads
+// the same settings, so this does not ask the system it runs on.
+func FullPath(p string) bool {
+	p = strings.ReplaceAll(p, "/", `\`)
+	if len(p) >= 3 && p[1] == ':' && p[2] == '\\' {
+		return p[0] >= 'a' && p[0] <= 'z' || p[0] >= 'A' && p[0] <= 'Z'
+	}
+	server, share, ok := strings.Cut(strings.TrimPrefix(p, `\\`), `\`)
+	share, _, _ = strings.Cut(share, `\`)
+	return strings.HasPrefix(p, `\\`) && ok && server != "" && share != ""
+}
+
 func (c *Config) checkProjects() error {
-	if c.Worktrees != "" && !filepath.IsAbs(filepath.FromSlash(strings.ReplaceAll(c.Worktrees, "{main}", `C:\x`))) {
+	if c.Worktrees != "" && !FullPath(strings.ReplaceAll(c.Worktrees, "{main}", `C:\x`)) {
 		return errors.New("worktrees: must be a full path, or start with {main}")
 	}
 	agents := map[string]string{"agent": c.Agent}
 	rules := map[string][]ProgramRule{"programs": c.Programs}
 	for dir, p := range c.Projects {
-		if !filepath.IsAbs(filepath.FromSlash(dir)) {
+		if !FullPath(dir) {
 			return fmt.Errorf("projects: %q is not a full path", dir)
 		}
 		agents["projects: "+dir+": agent"] = p.Agent
