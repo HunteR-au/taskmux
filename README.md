@@ -16,6 +16,17 @@ It can tell what these are doing: Claude Code, OpenCode, Codex, Copilot CLI, Gem
 
 That makes one file, `taskmux.exe`, which is all there is to copy. It carries a Linux build of itself for [WSL](#wsl). `go build -o taskmux.exe .` works too, without that part: it then looks for `taskmux-linux-amd64` beside the .exe.
 
+### Release
+
+A tag that starts with `v` makes a release on GitHub, with `taskmux.exe` and its SHA-256:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+[The workflow](.github/workflows/release.yml) runs the tests and `build.ps1` on Windows first. A tag with a `-` in it, such as `v0.2.0-rc.1`, becomes a pre-release. Started by hand under Actions, it only builds, and keeps `taskmux.exe` with the run.
+
 ## Use
 
 ```powershell
