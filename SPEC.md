@@ -35,7 +35,9 @@ It is used in three ways: a quick printed table, a **watch window** on the side,
 | `taskmux diff [branch\|name]` | Everything since the branch left its base, including uncommitted work and new files |
 | `taskmux setup [agent]` / `setup --remove [agent]` | Connect or disconnect agents |
 | `taskmux doctor` | Per agent: installed, connected, last report received. Also psmux, the settings, and what to do about problems |
+| `taskmux setup --wsl <distro> [agent]` | The same in a distro of WSL |
 | `taskmux report ...` | Internal. Called by agent hooks, not by people |
+| `taskmux where` | Internal. Tells the helper in a distro of WSL which pane it was started from |
 | `taskmux pane ...` | Internal. Runs in the panes that `new` makes |
 | `taskmux cleanup ...` | Internal. Ends the session that `finish` was run in |
 
@@ -120,7 +122,7 @@ Programs such as psmux can leave a console in a mode where `Enter` does not end 
 - The selection follows the session, not the row number, so a refresh never moves it onto a different agent. Row numbers stay fixed while a key is being handled.
 - `f` and `D` run `taskmux finish` and `taskmux drop` in place of the list, on an empty screen, so every check and question is the same. They are separate processes, because the one that finishes work has to end before its own session can.
 - `w` does the work of `taskmux new` in the same process, because the new pane is needed to go to it. It copies the window that the form named, or stops when that agent is gone.
-- `v` starts the editor in the folder and gives it `.`, so a folder name never goes through the `.cmd` file of VS Code. VS Code is started without the variables of psmux and Claude Code. A new psmux window runs the editor itself, without a shell, so it closes with it.
+- `v` starts the editor in the folder and gives it `.`. VS Code is started as `Code.exe` with its `cli.js`, as its `.cmd` file would, so a folder name never goes through cmd.exe. For a checkout in a distro of WSL it gets `--folder-uri vscode-remote://wsl+<distro>/<path>`, and helix and vim run as `wsl.exe -d <distro> --cd <path> --shell-type login -- hx .`. Whether one is open there already is known from the distro's snapshot. VS Code is started without the variables of psmux and Claude Code. A new psmux window runs the editor itself, without a shell, so it closes with it.
 - An editor in a session that `finish` or `clean` would end stops them; `drop` lists it. Any `hx` or `vim` in a pane counts, also one that git has started for a message.
 - When the picker's popup belongs to the session that ends, Windows gives it 5 seconds to close, and it holds the folder until then. So the helper waits up to 10.
 - The mouse works too: click to select, double-click to go.
@@ -349,6 +351,50 @@ Tested in psmux 3.4.0 with a throwaway repo and a stand-in agent: finishing from
 Windows can also say which console host a process is attached to, and every pane has its own. That comes first for all agents. Parent processes alone are not enough: Git Bash starts npm launchers through a process that then exits, which breaks the chain.
 
 Claude Code does not report its pane. If the console does not settle it, walk up from its PID to a `#{pane_pid}`, and otherwise use the `tmux` field in its session file (`session:@window.%pane`). Both were confirmed with a real session on 3.4.0. The process tree goes first because the field does not name the `-L` server.
+
+## WSL
+
+An agent in a distro of WSL is a Linux program. Windows sees only the `wsl.exe` of its pane, the distro numbers its processes by itself, and it has its own names for folders. So a Linux build of `taskmux`, the **helper**, runs in the distro and tells `taskmux.exe` what it needs. Only WSL 2 is supported.
+
+Checked on WSL 3.0.5 with psmux 3.4.0 and Ubuntu:
+
+- psmux reports the folder that `wsl.exe` was started in, and does not follow `cd` in the distro.
+- The pane variables (`TMUX`, `TMUX_PANE`, `PSMUX_SESSION`) do not reach the distro.
+- A program of Windows that is started from the distro gets a console of its own, but it is a child of the pane's `wsl.exe` and has the pane variables. That also holds when it is started through the socket of another shell (`WSL_INTEROP=/run/WSL/<pid>_interop`), which takes about 70 ms.
+- Windows renames and removes a folder while programs of Linux are in it, on a drive and in the distro alike.
+
+### The helper
+
+| Command | Does |
+|---|---|
+| `taskmux report ...` | The same hooks and plugins as on Windows. The agent is found in `/proc`, and the record goes to a folder of Windows, `~/.taskmux/wsl/<distro>/sessions`, so `taskmux.exe` reads it without starting anything |
+| `taskmux setup ...` | Connects the agents of that distro, in its home folder |
+| `taskmux snapshot` | Prints every process with its start, command line, folder, terminal and psmux pane, and what Claude Code there says about its sessions |
+| `taskmux host` | Internal. `taskmux.exe` says where it and its data folder are; the helper asks `wslpath` for the distro's names of them |
+| anything else | Handed to `taskmux.exe`, which is the only one that talks to psmux |
+
+- **The pane of a process** is asked from Windows: the helper goes up to the process of WSL that has a socket for starting Windows programs, and starts `taskmux.exe where` through it. The answer is kept in `/tmp` for as long as that process lives.
+- **Which distro a pane shows** comes from the command line of the first `wsl.exe` in it: `-d <name>`, or else the default distro.
+- **A session** is known by its distro and its PID together. Its folder is turned into the name that Windows has for it: a drive for what is mounted from Windows, `\\wsl.localhost\<distro>\...` for the rest. Only that share is ever named, with a distro that WSL lists.
+- **Whether a reporting agent still runs** is known from the last snapshot. A record that is newer than that is kept until the next one.
+- **Claude Code** is asked by the helper, and only while a process called `claude` runs, with that program: the helper is not started by a shell that knows where it is installed.
+
+### Looking at distros
+
+- Nothing is asked unless a `wsl.exe` or one of WSL's own processes runs. Then `wsl --list --verbose` says which distros run, and only those are asked, at the same time, once per refresh. A stopped distro is never started, and its share is never read.
+- The distros that Docker Desktop keeps for itself are left alone.
+- A pane whose distro did not answer makes the refresh incomplete, so `finish`, `drop` and `clean` refuse.
+
+### Installing the helper
+
+- `build.ps1` builds the helper for x64 and ARM64 and puts both into `taskmux.exe`. A plain `go build` looks for `taskmux-linux-amd64` beside the .exe instead.
+- The first time a pane shows a distro, `taskmux.exe` pipes the helper into `~/.local/share/taskmux/taskmux` there, checks that it arrived whole, and renames it into place, so a hook that runs right now keeps the file it has. Hooks name that one path, so an update needs no new `setup`.
+- Each snapshot names the build that answered. Another build is replaced when this `taskmux.exe` is the newer file, so two of them do not replace each other's for ever.
+- `"wsl": {"install": false}` in the settings turns this off, and `"distros": [...]` limits it.
+
+### Worktrees
+
+Before `finish`, `drop` or `clean` removes a folder, the snapshots are searched for programs in it. One in a psmux session that ends anyway is fine, and vim or helix there counts as an open editor. Any other blocks. A running distro without the helper is asked for the folders of its programs with a plain `sh`.
 
 ## Hide rules
 

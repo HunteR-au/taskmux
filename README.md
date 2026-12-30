@@ -1,6 +1,6 @@
 # taskmux
 
-`taskmux` shows which coding agents need you and where they are in psmux. Windows only.
+`taskmux` shows which coding agents need you and where they are in psmux. It runs on Windows, and also sees the agents in [WSL](#wsl).
 
 It can tell what these are doing: Claude Code, OpenCode, Codex, Copilot CLI, Gemini CLI, pi, Cursor CLI and Antigravity CLI. Other agents in psmux are listed too, but only as "status unknown". The design is in [SPEC.md](SPEC.md).
 
@@ -11,8 +11,10 @@ It can tell what these are doing: Claude Code, OpenCode, Codex, Copilot CLI, Gem
 ## Build
 
 ```powershell
-go build -o taskmux.exe .
+.\build.ps1
 ```
+
+That makes one file, `taskmux.exe`, which is all there is to copy. It carries a Linux build of itself for [WSL](#wsl). `go build -o taskmux.exe .` works too, without that part: it then looks for `taskmux-linux-amd64` beside the .exe.
 
 ## Use
 
@@ -261,13 +263,47 @@ Each row shows the session name and then the model, without `claude-`, the provi
 | pi, OpenCode | Their plugin. Run `taskmux setup pi` or `taskmux setup opencode` again after updating `taskmux` |
 | Copilot CLI, Gemini CLI, Antigravity CLI, others | Not shown |
 
+## WSL
+
+Agents that run in a psmux pane with `wsl.exe` are listed like the others, with their pane, folder and branch. Only WSL 2.
+
+- **Nothing to install.** The first time a pane shows a distro, `taskmux.exe` puts a helper into it, at `~/.local/share/taskmux/taskmux`, and replaces it when `taskmux.exe` is newer. Nothing else in the distro is changed. Other agents than Claude Code still need `setup`, see below.
+- **Several distros** work at the same time. A distro that is stopped is never started, and the ones of Docker Desktop are left alone.
+- **Folders** are shown under the name that Windows has for them: `G:\work\api` for `/mnt/g/work/api`, and `\\wsl.localhost\Ubuntu\home\you\api` for `/home/you/api`.
+- **`finish`, `drop` and `clean`** keep a worktree while a program in a distro is in its folder, also one outside psmux. Windows itself would remove the folder under it.
+- **`taskmux` typed in a distro** runs `taskmux.exe`, when `~/.local/share/taskmux` is on your PATH there.
+
+```powershell
+taskmux setup --wsl Ubuntu gemini            # connect Gemini CLI in that distro
+taskmux setup --wsl Ubuntu --remove gemini
+taskmux setup                                # also lists every running distro
+```
+
+`setup --wsl` starts the distro if it is stopped, because you named it.
+
+To keep the helper out, in `~/.taskmux.json`:
+
+```json
+{ "wsl": { "install": false } }
+```
+
+or `{ "wsl": { "distros": ["Ubuntu"] } }` for only some. Without the helper, panes of that distro are not looked into, and `finish`, `drop` and `clean` refuse while one is open.
+
+**Tested with:** WSL 3.0.5 and Ubuntu, with stand-ins for the agents. No real agent was run in a distro yet.
+
+**Good to know:**
+
+- With WSL's default networking (NAT), a program in a distro cannot reach a server on Windows through `localhost`. `taskmux doctor` says which mode is on.
+- A status that was read from the screen (`~`) can replace a newer report of an agent in a distro for a moment.
+- Codex in a distro: the check for a refused subagent command is not done, and sessions of a shared server get no pane.
+
 ## If something is missing
 
 ```powershell
 taskmux doctor
 ```
 
-It shows for each agent whether it is installed, connected and when it last reported, and says what to do about problems.
+It shows for each agent whether it is installed, connected and when it last reported, and says what to do about problems. Every distro of WSL has a block of its own.
 
 ## Other agents
 
@@ -279,7 +315,7 @@ An agent that `taskmux` cannot ask is still listed under UNKNOWN when it runs in
 | `no report yet` | It is connected but has sent nothing. Codex reports from its first prompt; otherwise restart the agent |
 | `status unknown` | `taskmux` has no way to ask this agent yet |
 
-Recognised: Aider, Amp, Antigravity, Auggie, Cline, CodeBuddy, Continue, Copilot, Crush, Cursor, Droid, Gemini, Goose, Grok, iFlow, Kilo, Kimi, Kiro, Letta, Mastra Code, oh-my-pi, pi, Qoder, Qwen Code and Vibe. Not found: agents inside WSL or on another machine, and agents outside psmux.
+Recognised: Aider, Amp, Antigravity, Auggie, Cline, CodeBuddy, Continue, Copilot, Crush, Cursor, Droid, Gemini, Goose, Grok, iFlow, Kilo, Kimi, Kiro, Letta, Mastra Code, oh-my-pi, pi, Qoder, Qwen Code and Vibe. Not found: agents on another machine, and agents outside psmux.
 
 ## What is stored
 
@@ -314,11 +350,13 @@ Settings for new worktrees are under [Start work](#start-work). Hide rules, the 
 | `vscode` | Always a window of its own |
 
 - `hx`, `vim` or `code` has to be on PATH.
+- **WSL:** a checkout inside a distro, or one whose agent runs in a distro, opens there: helix and vim are the ones of the distro, and VS Code opens a window that is connected to it, which needs its WSL extension. `"wsl": "never"` beside `name` opens the editor of Windows instead.
+- A psmux window cannot be opened for a folder with one of `& % ; $ ( ) | < >` or a backquote in its name; `inline` can.
 - With `window`, `v` goes to the editor if it has that worktree open already. The window closes when you quit the editor. A row that is not in psmux has no session for it, so only `inline` works there.
 
 ## Code layout
 
-`main.go` reads the command line. The rest is under `internal/`:
+`main_windows.go` reads the command line, and `main_linux.go` is the helper for WSL. The rest is under `internal/`:
 
 | Folder | What it holds |
 |---|---|
@@ -329,10 +367,12 @@ Settings for new worktrees are under [Start work](#start-work). Hide rules, the 
 | `agent/report` | What agents tell about themselves through hooks and plugins |
 | `agent/connect` | `taskmux setup`: installs those hooks and plugins |
 | `agent/doctor` | `taskmux doctor` |
+| `agent/inside` | What the helper does in a distro of WSL |
+| `wsl` | The distros: which run, what their folders are called on Windows, and putting the helper there |
 | `worktree` | Start, review and finish work |
 | `ui` | The interactive list and the dock (`ui/style`: colours and table cells) |
 | `git`, `psmux` | Running those two programs |
-| `platform` | Windows calls and other small helpers |
+| `platform` | What differs between Windows and Linux, and other small helpers |
 | `testkit` | Helpers that the tests of several folders share |
 
 Tests sit beside the code they test.
