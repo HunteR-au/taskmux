@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -24,6 +26,7 @@ type Pane struct {
 	WindowID string
 	PID      uint32
 	Path     string // its current folder
+	Active   bool   // it has the keyboard when its session is on screen
 }
 
 func (p *Pane) windowTarget() string { return fmt.Sprintf("%s:%d", p.Session, p.Window) }
@@ -65,6 +68,10 @@ func psmuxArgs(server string, args []string) []string {
 }
 
 func psmux(ctx context.Context, server string, args ...string) (string, error) {
+	return psmuxWith(ctx, nil, server, args...)
+}
+
+func psmuxWith(ctx context.Context, env []string, server string, args ...string) (string, error) {
 	bin, err := exec.LookPath("psmux")
 	if err != nil {
 		return "", errors.New("psmux: not found on PATH")
@@ -72,7 +79,7 @@ func psmux(ctx context.Context, server string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := quietCommand(ctx, bin, psmuxArgs(server, args)...)
-	cmd.Env = psmuxEnv()
+	cmd.Env = append(psmuxEnv(), env...)
 	out, err := cmd.Output()
 	if err != nil {
 		msg := commandError(err)
@@ -115,7 +122,7 @@ func serversFromFiles(files []string) []string {
 // The session name goes last because it is the only field that can contain
 // the separator; a Windows path cannot.
 const (
-	paneFormat   = "#{window_index}|#{pane_index}|#{pane_id}|#{window_id}|#{pane_pid}|#{pane_current_path}|#{session_name}"
+	paneFormat   = "#{window_index}|#{pane_index}|#{pane_id}|#{window_id}|#{pane_pid}|#{window_active}#{pane_active}|#{pane_current_path}|#{session_name}"
 	clientFormat = "#{client_name}|#{client_activity}|#{client_pid}|#{client_session}"
 )
 
@@ -127,8 +134,8 @@ func listPanes(ctx context.Context, server string) ([]*Pane, error) {
 func parsePanes(server, out string) []*Pane {
 	var panes []*Pane
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.SplitN(strings.TrimRight(line, "\r"), "|", 7)
-		if len(f) != 7 {
+		f := strings.SplitN(strings.TrimRight(line, "\r"), "|", 8)
+		if len(f) != 8 {
 			continue
 		}
 		win, err1 := strconv.Atoi(f[0])
@@ -137,7 +144,7 @@ func parsePanes(server, out string) []*Pane {
 		if err1 != nil || err2 != nil || err3 != nil {
 			continue
 		}
-		panes = append(panes, &Pane{Server: server, Session: f[6], Window: win, Index: idx, ID: f[2], WindowID: f[3], PID: uint32(pid), Path: f[5]})
+		panes = append(panes, &Pane{Server: server, Session: f[7], Window: win, Index: idx, ID: f[2], WindowID: f[3], PID: uint32(pid), Path: f[6], Active: f[5] == "11"})
 	}
 	return panes
 }
@@ -317,11 +324,42 @@ func focusPane(ctx context.Context, p *Pane) error {
 	return err
 }
 
-// switchClient shows the pane in the client's window. It is one psmux call
-// because each call takes long enough to notice.
+// switchClient shows the pane in the client's window. Its psmux calls run at
+// the same time, because each takes long enough to notice.
 func switchClient(ctx context.Context, c Client, p *Pane) error {
-	_, err := psmux(ctx, p.Server, append(focusArgs(p), ";", "switch-client", "-c", c.Name, "-t", p.Session)...)
-	return err
+	port := sessionPort(c.Server, c.Session)
+	if port == "" {
+		_, err := psmux(ctx, p.Server, append(focusArgs(p), ";", "switch-client", "-c", c.Name, "-t", p.Session)...)
+		return err
+	}
+	var focusErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { focusErr = focusPane(ctx, p) })
+	// Every session has a server process of its own, and only the one that has
+	// the client can switch it. psmux asks the newest session, unless TMUX has
+	// the port of another; -L would undo that.
+	_, err := psmuxWith(ctx, []string{"TMUX=/tmp/psmux-0/" + cmp.Or(c.Server, "default") + "," + port + ",0"}, "",
+		"switch-client", "-c", c.Name, "-t", p.Session)
+	wg.Wait()
+	return cmp.Or(focusErr, err)
+}
+
+// sessionPort is where the server process of a session listens, or "".
+func sessionPort(server, session string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	name := session
+	if server != "" {
+		name = server + "__" + session
+	}
+	b, _ := os.ReadFile(filepath.Join(home, ".psmux", name+".port"))
+	port := strings.TrimSpace(string(b))
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return ""
+	}
+	return port
 }
 
 // attachCommand opens the pane's session in this terminal.

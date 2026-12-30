@@ -440,6 +440,18 @@ func (d *dock) show(ctx context.Context, s *Session, focus bool) error {
 	return err
 }
 
+// fill gives the list the whole window, or puts it back on its edge.
+func (d *dock) fill(ctx context.Context, whole bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	list, view, err := d.panes(ctx)
+	if err != nil || view == nil || list.zoomed == whole {
+		return err
+	}
+	_, err = psmux(ctx, d.server, "resize-pane", "-Z", "-t", list.id)
+	return err
+}
+
 // open attaches the view to a session, replacing the old view: a client
 // cannot move to another server.
 func (d *dock) open(ctx context.Context, server, session string, old *dockPane) (*dockPane, error) {

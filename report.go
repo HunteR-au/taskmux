@@ -34,6 +34,8 @@ type record struct {
 	Changed int64    `json:"changed_at"`      // when State last changed, in ms
 	Pane    *paneRef `json:"pane,omitempty"`
 
+	Worked bool `json:"worked,omitempty"` // has done something in this session
+
 	Screen *part `json:"screen,omitempty"` // seen in its pane since, and not reported
 
 	// Codex and other hooks.
@@ -133,9 +135,11 @@ func report(in io.Reader, now time.Time) error {
 		return fmt.Errorf("process %d is not running", r.PID)
 	}
 	r.Changed = now.UnixMilli()
-	if old, err := readRecord(path); err == nil && old.Started == r.Started && old.SessionID == r.SessionID && old.State == r.State {
+	old, err := readRecord(path)
+	if err == nil && old.Started == r.Started && old.SessionID == r.SessionID && old.State == r.State {
 		r.Changed = old.Changed
 	}
+	r.Worked = err == nil && old.Started == r.Started && old.SessionID == r.SessionID && old.Worked
 	r.Pane = ownPane()
 	return saveRecord(path, r)
 }
@@ -154,6 +158,7 @@ func ownPane() *paneRef {
 }
 
 func saveRecord(path string, r record) error {
+	r.Worked = r.Worked || r.State != "idle"
 	out, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -211,7 +216,7 @@ func collectReported() []*Session {
 		s := &Session{
 			file: p, seen: r.Screen != nil, Agent: r.Agent, ID: clean(r.SessionID), PID: r.PID, Status: status,
 			Reason: clean(r.Reason), Name: clean(r.Name), Model: clean(r.Model), Cwd: clean(r.Cwd),
-			reported: r.Pane, shared: r.Shared, prompted: r.Prompted,
+			reported: r.Pane, shared: r.Shared, prompted: r.Prompted, worked: r.Worked,
 		}
 		if r.Shared {
 			s.Host = "shared server"

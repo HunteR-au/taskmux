@@ -15,43 +15,53 @@ type Status int
 
 const (
 	NeedsYou Status = iota
+	Ready           // idle, and finished since you last looked
 	Idle
 	Working
 	Unknown
+	NoAgent // a worktree, not a session
 )
 
-var allStatuses = []Status{NeedsYou, Idle, Working, Unknown}
+var allStatuses = []Status{NeedsYou, Ready, Idle, Working, Unknown, NoAgent}
 
 func (s Status) String() string {
-	return [...]string{"needs you", "idle", "working", "unknown"}[s]
+	return [...]string{"needs you", "ready", "idle", "working", "unknown", "no agent"}[s]
 }
 
 // Session is one agent session, whichever agent it came from.
 type Session struct {
-	Agent  string
-	ID     string
-	PID    uint32
-	Status Status
-	Reason string // why it needs you, or why the status is unknown
-	Name   string
-	Model  string // empty when the agent does not say
-	Cwd    string
-	Since  time.Time // last status change; zero when unknown
-	Host   string    // where it runs when it is not in psmux, e.g. "desktop"
-	Pane   *Pane
+	Agent   string
+	ID      string
+	PID     uint32
+	Status  Status
+	Reason  string // why it needs you, or why the status is unknown
+	Name    string
+	Model   string // empty when the agent does not say
+	Cwd     string
+	Since   time.Time // last status change; zero when unknown
+	Host    string    // where it runs when it is not in psmux, e.g. "desktop"
+	Pane    *Pane
+	Tree    *checkout // the git checkout it works in, if any
+	Changes lineCount // since the branch left its base
 
 	paneRef  string   // "session:@window.%pane", as Claude Code reports it
 	reported *paneRef // the same, from `taskmux report`
 	shared   bool     // PID is a server for several windows, which can be in other panes
 	prompted int64    // when it was last given a prompt, in ns; Codex only
 	found    bool     // only its process is known
+	worked   bool     // it has been given something to do since it started
 	file     string   // its record, when it reports
 	seen     bool     // the status comes from its screen
 	Hidden   string   // why it is hidden; empty when visible
 }
 
 // Key identifies a session, also after its agent is restarted.
-func (s *Session) Key() string { return s.Agent + "/" + s.ID }
+func (s *Session) Key() string {
+	if s.Status == NoAgent {
+		return "worktree/" + s.ID
+	}
+	return s.Agent + "/" + s.ID
+}
 
 // rowKey tells apart two windows that have the same session open.
 func (s *Session) rowKey() string { return fmt.Sprintf("%s#%d", s.Key(), s.PID) }
@@ -83,8 +93,12 @@ func (s *Session) ModelName() string {
 	return m
 }
 
-// Folder is the last part of the working directory.
+// Folder is the last part of the working directory. For a worktree it is the
+// repo, because the branch already tells which worktree.
 func (s *Session) Folder() string {
+	if s.Tree != nil && s.Tree.Linked {
+		return s.Tree.repo()
+	}
 	if s.Cwd == "" {
 		return "-"
 	}
@@ -100,6 +114,14 @@ func (s *Session) Location() string {
 		return s.Host
 	}
 	return "-"
+}
+
+// Branch is the git branch that is checked out where the session works.
+func (s *Session) Branch() string {
+	if s.Tree == nil {
+		return ""
+	}
+	return s.Tree.Branch
 }
 
 // StatusText is the word shown beside the status symbol.
@@ -125,7 +147,7 @@ type Filter struct {
 	All    bool     // include hidden sessions
 	Psmux  bool     // only sessions in a psmux pane
 	Agents []string // only these agents
-	Text   string   // matches name, model, folder, agent or pane
+	Text   string   // matches name, model, folder, branch, agent or pane
 }
 
 func (f Filter) match(s *Session) bool {
@@ -142,7 +164,7 @@ func (f Filter) match(s *Session) bool {
 		}
 	}
 	if f.Text != "" {
-		hay := strings.ToLower(strings.Join([]string{s.Label(), s.Model, s.Cwd, s.Agent, s.Location(), s.StatusText()}, "\n"))
+		hay := strings.ToLower(strings.Join([]string{s.Label(), s.Model, s.Cwd, s.Folder(), s.Branch(), s.Agent, s.Location(), s.StatusText()}, "\n"))
 		for _, word := range strings.Fields(strings.ToLower(f.Text)) {
 			if !strings.Contains(hay, word) {
 				return false

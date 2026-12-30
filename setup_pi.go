@@ -9,16 +9,18 @@ import (
 //go:embed plugins/pi.js
 var piPlugin string
 
-func piExtensionPath() (string, error) {
-	dir := os.Getenv("PI_CODING_AGENT_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, ".pi", "agent")
+// piDir is where pi keeps its files.
+func piDir() (string, error) {
+	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
+		return dir, nil
 	}
-	return filepath.Join(dir, "extensions", "taskmux.js"), nil
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, ".pi", "agent"), err
+}
+
+func piExtensionPath() (string, error) {
+	dir, err := piDir()
+	return filepath.Join(dir, "extensions", "taskmux.js"), err
 }
 
 func piSetup(remove bool) (plan, error) {

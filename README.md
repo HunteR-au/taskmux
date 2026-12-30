@@ -21,6 +21,11 @@ taskmux                      # print the list once
 taskmux ui                   # watch window; press ? for keys
 taskmux go <name|id>         # switch psmux to a session
 taskmux go --next            # switch to the session that has waited longest
+taskmux new <branch>         # start work in a new worktree, with an agent and a shell
+taskmux finish [branch]      # merge it and clean up; --pr for a pull request instead
+taskmux drop [branch]        # clean up without merging
+taskmux clean                # offer to remove what is already merged
+taskmux diff [branch|name]   # show what changed; without a name, in this folder
 taskmux hide <name|id>       # also: --name <glob>, --cwd <folder>, --agent <name>
 taskmux rules                # list hide rules; remove one with: taskmux unhide <number>
 ```
@@ -28,6 +33,152 @@ taskmux rules                # list hide rules; remove one with: taskmux unhide 
 Options: `--all`, `--psmux` (only sessions in psmux), `--agent a,b`, `--older-than 2h`, `--json`.
 
 In the watch window, `Enter` or a row number switches your last used psmux window to that agent. `o` opens it in the watch window instead; detach to return.
+
+## Branches and changes
+
+Rows of agents that work in a git repo show the branch and how many lines it added and deleted.
+
+- The count starts where the branch left the repo's main branch. It includes uncommitted work and new files that git does not ignore. On the main branch itself, only uncommitted work counts.
+- Counts are updated about every 10 seconds, and less often in large repos.
+- `d`, or `taskmux diff`, shows the changes with git's own diff and pager, so your git settings apply. `q` goes back to the list.
+- In a worktree, the folder column shows the name of the repo.
+
+Two groups come from this:
+
+| Group | Means |
+|---|---|
+| READY | The agent finished something since you last looked. It moves to IDLE when you go to it, or press a key in a psmux window that shows it. `go --next` and `n` go to these after the ones that need you |
+| NO AGENT | A git worktree that no agent works in. `Enter` goes to a psmux pane in that folder, if there is one. Only repos where a session or psmux pane is open, or that are in your settings, are searched |
+
+Only agents in a psmux pane can be READY, because `taskmux` cannot see when you look at the others.
+
+## Start work
+
+```powershell
+taskmux new fix/login --task "The login page shows an error after 30 minutes. Find out why."
+```
+
+Run it anywhere in the repo. It makes the branch and a worktree in `<repo>.worktrees` beside the repo, opens a psmux session for it, and switches to that. The session has the agent in one window and a shell in a second, or a [copy of your window](#copy-your-window). If a step fails, everything it made is removed again.
+
+| Option | Does |
+|---|---|
+| `--task "<text>"` | What the agent should do. Without it, the agent just opens |
+| `--fork` | Go on with a [copy of the conversation](#fork-a-conversation) of the agent that is open in the main checkout |
+| `--agent <name>` | Which agent; `none` for only a shell. Otherwise the one in the copied window, or the one in your settings |
+| `--from <branch or commit>` | Where to start. Otherwise the commit that is open in the main checkout |
+| `--with-changes` | Move the uncommitted changes there, new files included. Otherwise they stay, and `new` says so |
+| `--dry-run` | Only show what would happen |
+
+- A branch that exists is opened as it is. One that is only on `origin` is continued from there; `new` does not fetch first.
+- The session is not part of the terminal you ran this in. A window stays open as a shell when its agent ends.
+- While such a session is open it uses `taskmux.exe`, so building over that file can fail. End the session, or rename the file first.
+
+What a repo needs goes in `~/.taskmux.json`, by the folder of its main checkout:
+
+```json
+{
+  "agent": "claude",
+  "projects": {
+    "G:/work/api": {
+      "copy": [".env", "certs/"],
+      "setup": ["py -m venv .venv", ".venv/Scripts/pip install -r requirements.txt"]
+    }
+  }
+}
+```
+
+- **`copy`**: files that git does not track, written as in `.gitignore`. Files named by a `.worktreeinclude` in the repo are copied too, if git ignores them; Claude Code uses the same file.
+- **`setup`**: commands that run one after another in a shell of the new session, in the worktree's folder. They are written for your default psmux shell. The agent does not wait for them. If one fails, the rest are skipped. They can use `TASKMUX_MAIN`, `TASKMUX_ROOT`, `TASKMUX_BRANCH` and `TASKMUX_PORT`, and the placeholders below.
+- **`agent`**: for all repos, or inside a project for one. Without it, the first installed one is used, Claude Code before others.
+- **`worktrees`** (beside `projects`): another folder for worktrees, such as `"D:/trees/{repo}"`. `{main}` is the main checkout.
+
+### Copy your window
+
+When an agent is open in the main checkout, in psmux, `new` copies the window it is in: the same panes in the same places, each in the matching folder. With several, it takes the window you run it in, or else the one you used last. Your own window is not changed.
+
+The agent starts a new conversation in its pane, or with `--fork` a copy of the old one. The other panes are plain shells, unless a rule in `~/.taskmux.json` says how to start the program that runs there:
+
+```json
+{
+  "projects": {
+    "G:/work/api": {
+      "setup": ["py -m venv .venv", ".venv/Scripts/pip install -r requirements.txt"],
+      "programs": [
+        {
+          "program": "uvicorn", "args": "* --reload*",
+          "venv": ".venv",
+          "set_args": { "--port": "{port}" },
+          "env": { "DATABASE_URL": "sqlite:///{root}/dev.db" }
+        },
+        { "program": "npm", "args": "run dev*", "before": ["npm ci"], "set_args": { "--port": "{port+1}" } }
+      ]
+    }
+  },
+  "programs": [{ "program": "nvim" }]
+}
+```
+
+| Part | Means |
+|---|---|
+| `program` | What you typed, such as `npm`, `uvicorn` or `python`. `py` and `python` are the same here. `python -m uvicorn` and `python manage.py` match as `uvicorn` and `manage` too |
+| `args` | Which arguments it must have; `*` is anything. Without it, any |
+| `venv` | A Python environment in the worktree to use. `setup` has to make it, because one cannot be copied |
+| `env` | Variables to set. Those of the running program are not copied |
+| `set_args` | Options to change or add. `""` is for one without a value |
+| `remove_args` | Options to leave out. `"--x *"` also leaves out the value after it |
+| `before` | Commands to run first |
+| `run` | A command to use in place of the program's own |
+
+- The program keeps its own arguments, with paths in the main checkout changed to the worktree. The first rule that fits is used; the ones of the project come first.
+- Programs wait until `setup` is done. If it fails, they are not started, and the pane says which command that would have been. `Ctrl+C` stops the waiting. When a program ends, its pane stays open as a shell.
+- **Placeholders:** `{root}` and `{main}` (the folders, with `/`), `{branch}`, and `{port}` to `{port+9}`: ten ports that belong to this worktree.
+- `taskmux new <branch> --dry-run` shows every pane, the rule it matched and the exact command. For a program without a rule, it shows what to write one for.
+- These rules are only read from your own settings, never from a repo.
+
+### Fork a conversation
+
+```powershell
+taskmux new fix/login --fork --task "Build the second option"
+```
+
+With `--fork`, the new agent knows everything the agent in the copied window was told. That one keeps its own conversation. It works for Claude Code, Codex and pi; for Codex and pi, `taskmux setup` has to be done.
+
+- The old conversation is about files in the main checkout. With `--task`, the copy is told to use the worktree instead. Without it, `new` reminds you to say so.
+- Uncommitted changes the agent made stay in the main checkout, so the copy cannot see them. `--with-changes` moves them.
+- If the agent is still working, its last step can be missing in the copy.
+
+## Finish work
+
+Without a branch, these mean the worktree of the current folder. They work on any worktree of the repo, also ones that `taskmux` did not make.
+
+| Command | Does |
+|---|---|
+| `taskmux finish [branch]` | Merges the branch into the one it came from, always with a merge commit. Then removes the worktree, its psmux session and the branch |
+| `taskmux finish [branch] --pr` | Pushes the branch and opens GitHub's page for a new pull request. The worktree stays |
+| `taskmux drop [branch]` | Removes all of it without merging. First lists the files and commits that would be lost, and asks |
+| `taskmux clean` | Fetches from `origin`, then offers every worktree whose work is already merged, one by one. It also finds squashed and rebased pull requests |
+
+`--yes` skips the question for `drop` and `clean`. `clean --yes` still keeps every worktree with commits that exist nowhere else.
+
+- **Nothing changes** when there are uncommitted changes in the worktree or in the checkout it is merged into, when an agent there is busy or its status is unknown, or when the merge has conflicts. The message says what to do. New files in the main checkout do not matter.
+- **Files that git ignores are deleted too,** such as `.env` or build output.
+- Run from inside the worktree's own session, the window goes to the main checkout's session if that is open in the same psmux, or else to another session. The session then ends.
+- An agent that is open there outside that session, for example in the desktop app, has to be closed first. So does a pane of another session.
+- When a program still uses the folder, the folder and the branch stay. `taskmux` and `taskmux doctor` show that for a day. Close the program and run the command again.
+- The last commit of everything removed is in `~/.taskmux/removed.txt`. `git branch <name> <commit>` brings it back; git keeps such commits for some weeks.
+
+## Keys for all this
+
+These work in `ui`, `dock` and `pick`:
+
+| Key | Does |
+|---|---|
+| `w` | New work, in the repo of the selected row. A form asks for the branch, the task, whether to fork, and whether to move uncommitted changes. `Tab` goes to the next line, `Space` ticks a box, `Enter` starts |
+| `d` | Show the changes |
+| `f` | Finish the selected worktree: then `m` merges it, `p` opens a pull request |
+| `D` | Drop the selected worktree. Shows what would be lost, and asks |
+
+If the selected agent is open in the main checkout, `w` copies its window. The form names the window it will copy. For another agent or another starting point, use `taskmux new`.
 
 ## Dock
 
@@ -59,7 +210,7 @@ taskmux setup psmux            # shows the changes and asks first
 taskmux setup --remove psmux   # undoes them
 ```
 
-This adds two keys after your psmux prefix: `g` opens the picker in a popup, and `G` goes straight to the agent that has waited longest. If you already use `g` or `G` there, it changes nothing and prints the lines to add yourself.
+This adds two keys after your psmux prefix: `g` opens the picker in a popup, and `G` goes straight to the agent that has waited longest, or else the one that has been ready longest. If you already use `g` or `G` there, it changes nothing and prints the lines to add yourself.
 
 ## Connect agents
 
@@ -128,11 +279,11 @@ Recognised: Aider, Amp, Antigravity, Auggie, Cline, CodeBuddy, Continue, Copilot
 
 ## What is stored
 
-Agents send their status, session ID, title, folder and process ID to files in `~/.taskmux`. For Codex, also the path of its own session file. Prompts, commands and output are never stored. The last problem with a report is in `~/.taskmux/last-report-error.txt`; `taskmux doctor` shows it.
+Agents send their status, session ID, title, folder and process ID to files in `~/.taskmux`. For Codex, also the path of its own session file. The folder `seen` holds one empty file per session, whose time is when you last looked. Prompts, commands and output are never stored. `removed.txt` lists the worktrees that `taskmux` removed, with their branch, folder and last commit. The last problem with a report is in `~/.taskmux/last-report-error.txt`; `taskmux doctor` shows it.
 
 ## Settings
 
-Hide rules, the idle cutoff (12 hours by default) and colours are in `~/.taskmux.json`. Sessions that are working or need you are never hidden by age.
+Settings for new worktrees are under [Start work](#start-work). Hide rules, the idle cutoff (12 hours by default) and colours are in `~/.taskmux.json` too. Sessions that are working, ready or need you are never hidden by age.
 
 ```json
 {
@@ -141,7 +292,7 @@ Hide rules, the idle cutoff (12 hours by default) and colours are in `~/.taskmux
 }
 ```
 
-- **Parts:** `needs_you`, `idle`, `working`, `unknown`, `warning`, `text`, `dim`, and the backgrounds `header` and `selected`. Or the name of an agent.
+- **Parts:** `needs_you`, `ready`, `idle`, `working`, `unknown`, `warning`, `text`, `branch`, `dim`, and the backgrounds `header` and `selected`. Or the name of an agent.
 - **Colours:** `#ff7b72`, a terminal colour number (0-255), a name such as `red` or `bright-red`, or `none` for the terminal's own.
 - An open window picks up changes by itself. Set `NO_COLOR` to turn all colours off.
 

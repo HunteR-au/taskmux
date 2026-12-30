@@ -33,6 +33,8 @@ type claudeFile struct {
 	Entrypoint      string `json:"entrypoint"`
 	Tmux            string `json:"tmux"`
 	StatusUpdatedAt int64  `json:"statusUpdatedAt"`
+	StartedAt       int64  `json:"startedAt"`
+	PromptedAt      int64  `json:"promptedAt"` // missing until the first prompt, and in older versions
 }
 
 var errNoClaude = errors.New("claude: not found on PATH")
@@ -129,6 +131,8 @@ func parseClaude(out []byte, files map[string]claudeFile) ([]*Session, error) {
 			s.paneRef = f.Tmux
 			if f.StatusUpdatedAt > 0 {
 				s.Since = time.UnixMilli(f.StatusUpdatedAt)
+				// Without a prompt, the last change is within a second of the start.
+				s.worked = f.PromptedAt > 0 || f.StartedAt > 0 && f.StatusUpdatedAt-f.StartedAt > 5000
 			}
 			if f.Entrypoint == "claude-desktop" {
 				s.Host = "desktop"

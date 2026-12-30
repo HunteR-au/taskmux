@@ -222,6 +222,7 @@ func saveHook(agent, event string, in io.Reader, pid uint32, at int64, now time.
 	if r.State != state || r.Reason != reason || r.SessionID != id {
 		r.Changed = now.UnixMilli()
 	}
+	r.Worked = r.Worked && r.SessionID == id
 	r.Agent, r.SessionID, r.PID, r.Started, r.At = agent, id, pid, started, at
 	r.State, r.Reason, r.Screen = state, reason, nil
 	if !ev.subagent() {

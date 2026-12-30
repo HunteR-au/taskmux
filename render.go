@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	maxWidth  = 120 // wider than this, the time column drifts too far away
+	maxWidth  = 140 // wider than this, the time column drifts too far away
 	pipeWidth = 120
 	minName   = 16
 )
@@ -24,9 +24,11 @@ type statusLook struct {
 
 var statusLooks = map[Status]statusLook{
 	NeedsYou: {"NEEDS YOU", "●", &colRed},
+	Ready:    {"READY", "◆", &colReady},
 	Idle:     {"IDLE", "○", &colBlue},
 	Working:  {"WORKING", "◐", &colGreen},
 	Unknown:  {"UNKNOWN", "?", &colGrey},
+	NoAgent:  {"NO AGENT", "·", &colGrey},
 }
 
 // cell is a piece of a row with a fixed width.
@@ -71,24 +73,37 @@ func renderCells(cells []cell, bg color.Color) string {
 // columns says which optional columns fit.
 type columns struct {
 	pane, folder, reason, model bool
-	name                        int
-	tiny                        bool // no room for the model at all
+	extras
+	name, branchWidth int
+	tiny              bool // no room for the model at all
+}
+
+// extras are columns that are left out when no row has anything for them.
+type extras struct{ branch, changes bool }
+
+func extrasOf(rows []*Session) (e extras) {
+	for _, s := range rows {
+		e.branch = e.branch || s.Tree != nil
+		e.changes = e.changes || s.Changes != lineCount{}
+	}
+	return e
 }
 
 const (
 	wMark, wNum, wSym, wTime             = 1, 2, 1, 4
 	wModel, wShort, wFolder, wPane, wWhy = 14, 8, 14, 14, 20
+	wBranch, wBranchMost, wCount         = 16, 32, 5
 )
 
 // fitColumns drops columns, least useful first, until the name has room.
-func fitColumns(width int) columns {
-	c := columns{pane: true, folder: true, reason: true, model: true}
-	for _, drop := range []*bool{&c.pane, &c.folder, &c.reason, &c.model, nil} {
+func fitColumns(width int, show extras) columns {
+	c := columns{pane: true, folder: true, reason: true, model: true, extras: show, branchWidth: wBranch}
+	for _, drop := range []*bool{&c.pane, &c.folder, &c.changes, &c.branch, &c.reason, &c.model, nil} {
 		used := wMark + wNum + wTime + 3 // each fixed column plus its gap
 		for _, col := range []struct {
 			on        bool
 			full, alt int
-		}{{c.model, wModel, wShort}, {c.folder, wFolder, -1}, {c.pane, wPane, -1}, {c.reason, wWhy, wSym}} {
+		}{{c.model, wModel, wShort}, {c.folder, wFolder, -1}, {c.pane, wPane, -1}, {c.branch, wBranch, -1}, {c.changes, 2*wCount + 1, -1}, {c.reason, wWhy, wSym}} {
 			if col.on {
 				used += col.full + 1
 			} else {
@@ -101,6 +116,10 @@ func fitColumns(width int) columns {
 		}
 		*drop = false
 	}
+	if more := min((c.name-minName)/3, wBranchMost-wBranch); c.branch && more > 0 {
+		c.name -= more
+		c.branchWidth += more
+	}
 	if c.name < wShort {
 		c.tiny = true
 		c.name += wShort + 1
@@ -109,8 +128,8 @@ func fitColumns(width int) columns {
 	return c
 }
 
-func renderRow(s *Session, num, width int, selected bool, now time.Time) string {
-	c := fitColumns(width)
+func renderRow(s *Session, num, width int, selected bool, now time.Time, show extras) string {
+	c := fitColumns(width, show)
 	look, agent := statusLooks[s.Status], lookOf(s.Agent)
 	mark, bg := "", color.Color(nil)
 	if selected {
@@ -139,6 +158,16 @@ func renderRow(s *Session, num, width int, selected bool, now time.Time) string 
 	}
 	if c.folder {
 		cells = append(cells, cell{text: s.Folder(), width: wFolder, color: colDim})
+	}
+	if c.branch {
+		cells = append(cells, cell{text: s.Branch(), width: c.branchWidth, color: colBranch})
+	}
+	if c.changes {
+		added, deleted := "", ""
+		if s.Changes != (lineCount{}) {
+			added, deleted = "+"+short(s.Changes.added), "-"+short(s.Changes.deleted)
+		}
+		cells = append(cells, cell{text: added, width: wCount, color: colGreen, right: true}, cell{text: deleted, width: wCount, color: colRed})
 	}
 	if c.pane {
 		cells = append(cells, cell{text: s.Location(), width: wPane, color: colDim})
@@ -187,12 +216,13 @@ func hiddenText(l Listing) string {
 func renderList(l Listing, width int, all bool, now time.Time) string {
 	width = min(width, maxWidth)
 	var lines []string
+	show := extrasOf(l.Rows())
 	n := 0
 	for _, g := range l.Groups {
 		lines = append(lines, renderHeader(g, width, false, false))
 		for _, s := range g.Rows {
 			n++
-			lines = append(lines, renderRow(s, n, width, false, now))
+			lines = append(lines, renderRow(s, n, width, false, now, show))
 			if all && s.Hidden != "" {
 				why := ansi.Truncate("     hidden by: "+s.Hidden, width, "…")
 				lines = append(lines, lipgloss.NewStyle().Foreground(colDim).Render(why))

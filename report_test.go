@@ -13,6 +13,10 @@ import (
 
 // The plugin runs `<exe> report`; in tests that is this test program.
 func TestMain(m *testing.M) {
+	if exe, _ := os.Executable(); filepath.Base(exe) == "psmux.exe" {
+		fakePsmux(os.Args[1:])
+		os.Exit(0)
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "report" {
 		_ = runReport(os.Args[2:], os.Stdin)
 		os.Exit(0)

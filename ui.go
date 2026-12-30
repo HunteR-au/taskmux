@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -25,6 +28,8 @@ const (
 	modeFilter
 	modeHide
 	modeHelp
+	modeFinish
+	modeNew
 )
 
 type (
@@ -44,6 +49,10 @@ type (
 	detachedMsg struct{ err error }
 	settleMsg   int                 // our size has not changed for a moment
 	dockedMsg   struct{ err error } // the dock was rearranged
+	diffedMsg   struct {
+		none string
+		err  error
+	}
 )
 
 // item is one line of the list: a group header or a session.
@@ -92,10 +101,16 @@ type model struct {
 	clickKey  string
 	resizes   int
 	own       string // the client that pick was started in
+	finishing *checkout
+	form      *workForm
+	after     string       // to say once the new work is on screen
+	going     sync.Mutex   // one switch at a time
+	turn      atomic.Int64 // counts them, so that the last one wins
 }
 
 func (m *model) run() error {
 	m.now, m.width, m.height = time.Now, 80, 24
+	forgetSeen(time.Now())
 	_, err := tea.NewProgram(m).Run()
 	return err
 }
@@ -155,7 +170,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.pick {
 			return m, tea.Quit
 		} else {
-			m.say("Showing " + msg.name)
+			text := "Showing " + msg.name
+			if m.after != "" {
+				text += "; " + m.after
+			}
+			m.say(text)
+			m.after = ""
 		}
 	case attachMsg:
 		if msg.err != nil {
@@ -169,7 +189,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.pick {
 			return m, tea.Quit
 		}
+	case screenMsg:
+		return m, tea.Exec(msg.cmd, msg.done)
+	case workedMsg:
+		if msg.err != nil {
+			m.fail(msg.err)
+		}
+		return m, m.besides()
+	case madeMsg:
+		return m, m.made(msg)
+	case diffedMsg:
+		if msg.err != nil {
+			m.fail(msg.err)
+		} else if msg.none != "" {
+			m.say(msg.none)
+		}
+		return m, m.besides()
 	case tea.MouseWheelMsg:
+		if m.mode == modeNew || m.mode == modeFinish {
+			return m, nil
+		}
 		if msg.Button == tea.MouseWheelUp {
 			m.move(-1)
 		} else if msg.Button == tea.MouseWheelDown {
@@ -180,6 +219,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if m.mode == modeFilter {
 			m.setText(m.filter.Text + clean(msg.Content))
+		} else if m.mode == modeNew {
+			m.form.add(msg.Content)
 		}
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
@@ -212,7 +253,9 @@ func (m *model) applySnapshot(s Snapshot) {
 
 // rebuild regroups the sessions and keeps the selection on the same one.
 func (m *model) rebuild() {
-	m.listing = buildListing(m.snap.Sessions, m.cfg, m.filter, m.now())
+	m.listing = buildListing(m.snap.rows(), m.cfg, m.filter, m.now())
+	counts.update(m.listing.Rows()) // shown at a later tick of the clock
+	counts.fill(m.listing.Rows())
 	m.items = m.items[:0]
 	n := 0
 	for i := range m.listing.Groups {
@@ -366,13 +409,19 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 					m.hide(Rule{Cwd: s.Cwd})
 				}
 			case "a":
-				m.hide(Rule{Agent: s.Agent})
+				if s.Agent != "" {
+					m.hide(Rule{Agent: s.Agent})
+				}
 			}
 		}
 		return nil
+	case modeFinish:
+		return m.finishKey(k)
+	case modeNew:
+		return m.formKey(msg)
 	}
 
-	m.message = ""
+	m.message, m.after = "", ""
 	if m.dock != nil {
 		if cmd, ok := m.dockKey(k); ok {
 			return cmd
@@ -418,7 +467,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "n":
 		s := nextWaiting(m.listing)
 		if s == nil {
-			m.say("No agent needs you")
+			m.say("No agent needs you or is ready")
 			return nil
 		}
 		for i, it := range m.items {
@@ -427,6 +476,18 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 		return m.goTo(s)
+	case "d":
+		return m.diff(m.current())
+	case "w":
+		m.startForm()
+	case "f":
+		if m.finishing = m.worktreeOf(m.current()); m.finishing != nil {
+			m.mode = modeFinish
+		}
+	case "D":
+		if tree := m.worktreeOf(m.current()); tree != nil {
+			return m.command(tree, "drop") // asks first
+		}
 	case "o":
 		if m.dock == nil && !m.pick {
 			return m.openHere(m.current())
@@ -486,7 +547,13 @@ func (m *model) goTo(s *Session) tea.Cmd {
 			return nil
 		}
 	}
+	turn := m.turn.Add(1)
 	return func() tea.Msg {
+		m.going.Lock()
+		defer m.going.Unlock()
+		if m.turn.Load() != turn {
+			return nil // you have chosen another one since
+		}
 		ctx := context.Background()
 		c, err := goTo(ctx, s, clients, chosen, !pick)
 		if errors.Is(err, errNoClient) {
@@ -517,7 +584,11 @@ func (m *model) show(s *Session, focus bool) tea.Cmd {
 	}
 	d := m.dock
 	return func() tea.Msg {
-		return wentMsg{name: s.Label(), err: d.show(context.Background(), s, focus)}
+		err := d.show(context.Background(), s, focus)
+		if err == nil {
+			markSeen(s, time.Now())
+		}
+		return wentMsg{name: s.Label(), err: err}
 	}
 }
 
@@ -533,6 +604,19 @@ func (m *model) dockKey(k string) (tea.Cmd, bool) {
 	return m.docked(func(d *dock, ctx context.Context) error { return d.grow(ctx, by) }), true
 }
 
+// diff shows what changed where the session works.
+func (m *model) diff(s *Session) tea.Cmd {
+	if s == nil {
+		return nil
+	}
+	if s.Tree == nil {
+		m.fail(errors.New(s.Label() + " does not work in a git repo"))
+		return nil
+	}
+	v := &diffView{tree: s.Tree, stay: true}
+	return m.onScreen(v, func(err error) tea.Msg { return diffedMsg{v.none, err} })
+}
+
 // openHere shows the session in this window until you detach.
 func (m *model) openHere(s *Session) tea.Cmd {
 	if s == nil {
@@ -546,7 +630,7 @@ func (m *model) openHere(s *Session) tea.Cmd {
 
 func preparePane(ctx context.Context, s *Session) (*Pane, error) {
 	if s.Pane == nil {
-		return nil, errors.New(s.Label() + " is not in a psmux pane")
+		return nil, notInPane(s)
 	}
 	p, err := currentPane(ctx, s.Pane)
 	if err != nil {
@@ -555,7 +639,11 @@ func preparePane(ctx context.Context, s *Session) (*Pane, error) {
 	if server, session, ok := ownClient(); ok && server == p.Server && session == p.Session {
 		return nil, errors.New(s.Label() + " is in the psmux session you are using now")
 	}
-	return p, focusPane(ctx, p)
+	if err := focusPane(ctx, p); err != nil {
+		return nil, err
+	}
+	markSeen(s, time.Now())
+	return p, nil
 }
 
 // nextClient steps through: last used, then each psmux window in turn.
@@ -659,6 +747,10 @@ Right      show, stay here
 Alt+a      hide or show the list
 1-9        go to that row
 n          go to longest waiting
+w          new work
+d          show changes
+f          finish: merge or PR
+D          drop without merging
 Tab        next group
 Space      fold group
 /          filter
@@ -678,7 +770,9 @@ n             go to longest     a   show hidden
               waiting           o   open in this window
 Tab           next group        t   choose which psmux
 Space         fold group            window to switch
-q             quit
+w             new work          f   finish: merge, or
+d             show changes          pull request
+q             quit              D   drop without merging
 
 Press any key to go back.`
 
@@ -726,6 +820,8 @@ func (m *model) render() string {
 	switch {
 	case m.mode == modeHelp:
 		lines = m.help()
+	case m.mode == modeNew:
+		lines = m.renderForm(width, h)
 	case !m.loaded && m.snap.ClaudeFailed:
 		lines = []string{"Could not read any agent."}
 	case !m.loaded:
@@ -733,14 +829,14 @@ func (m *model) render() string {
 	case len(m.items) == 0:
 		lines = []string{"No agents to show."}
 	default:
-		now := m.now()
+		now, show := m.now(), extrasOf(m.listing.Rows())
 		for i := m.top; i < len(m.items) && i < m.top+h; i++ {
 			it := m.items[i]
 			sel := it.key() == m.selected
 			if it.session == nil {
 				lines = append(lines, renderHeader(*it.group, width, m.cfg.isFolded(it.group.Status), sel))
 			} else {
-				lines = append(lines, renderRow(it.session, it.num, width, sel, now))
+				lines = append(lines, renderRow(it.session, it.num, width, sel, now, show))
 			}
 		}
 	}
@@ -818,6 +914,13 @@ func (m *model) clientText() string {
 func (m *model) keyLine() string {
 	grey := lipgloss.NewStyle().Foreground(colDim)
 	switch m.mode {
+	case modeFinish:
+		if m.width < 60 {
+			return "m merge · p pull request · Esc"
+		}
+		return fmt.Sprintf("Finish %s: m merge it · p pull request · any other key cancels", clean(m.finishing.Branch))
+	case modeNew:
+		return grey.Render(keysThatFit(m.width, "Enter start", "Tab next line", "Space tick", "Esc cancel"))
 	case modeFilter:
 		return "/" + m.filter.Text + "█"
 	case modeHide:
@@ -825,16 +928,19 @@ func (m *model) keyLine() string {
 		if s == nil {
 			return ""
 		}
-		return fmt.Sprintf("Hide: s this session · f folder %s · a all %s · any other key cancels", s.Folder(), s.Agent)
+		if s.Status == NoAgent {
+			return fmt.Sprintf("Hide: s this worktree · f folder %s · any other key cancels", filepath.Base(s.Cwd))
+		}
+		return fmt.Sprintf("Hide: s this session · f folder %s · a all %s · any other key cancels", filepath.Base(s.Cwd), s.Agent)
 	}
 	if m.width < 60 {
 		return grey.Render("Enter go · n next · ? help")
 	}
 	if m.pick {
-		return grey.Render("Enter go · n next waiting · x hide · / filter · Esc close · ? help")
+		return grey.Render(keysThatFit(m.width, "Enter go", "n next waiting", "w new work", "d changes", "f finish", "x hide", "/ filter", "Esc close", "? help"))
 	}
 	if m.dock != nil {
-		return grey.Render("Enter go · Right show · n next waiting · e edge · / filter · ? help · q close")
+		return grey.Render(keysThatFit(m.width, "Enter go", "Right show", "n next waiting", "w new work", "d changes", "f finish", "e edge", "? help", "q close"))
 	}
-	return grey.Render("Enter go · n next waiting · x hide · / filter · Space fold · ? help · q quit")
+	return grey.Render(keysThatFit(m.width, "Enter go", "n next waiting", "w new work", "d changes", "f finish", "x hide", "/ filter", "? help", "q quit"))
 }

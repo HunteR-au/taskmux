@@ -21,6 +21,8 @@ var (
 	colBlue   = lipgloss.Color("#79b8ff")
 	colGrey   = lipgloss.Color("#9297a6")
 	colDim    = lipgloss.Color("#9297a6")
+	colReady  = lipgloss.Color("#f2cc60")
+	colBranch = lipgloss.Color("#a3b8d9")
 	colBright = lipgloss.Color("#ffffff")
 	colBand   = lipgloss.Color("#20222b")
 	colSelect = lipgloss.Color("#3a3560")
@@ -28,11 +30,13 @@ var (
 
 var colorParts = map[string]*color.Color{
 	"needs_you": &colRed,
+	"ready":     &colReady,
 	"idle":      &colBlue,
 	"working":   &colGreen,
 	"unknown":   &colGrey,
 	"warning":   &colYellow,
 	"text":      &colBright,
+	"branch":    &colBranch,
 	"dim":       &colDim,
 	"header":    &colBand,
 	"selected":  &colSelect,

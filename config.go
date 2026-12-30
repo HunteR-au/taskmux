@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,7 +71,62 @@ type Config struct {
 	Dock       DockConfig        `json:"dock,omitzero"`
 	Colors     map[string]string `json:"colors,omitempty"` // see colors.go
 
+	// For taskmux new.
+	Agent     string             `json:"agent,omitempty"`     // the one to start
+	Worktrees string             `json:"worktrees,omitempty"` // folder for new worktrees, with {main} and {repo}
+	Projects  map[string]Project `json:"projects,omitempty"`  // by the folder of the main checkout
+	Programs  []ProgramRule      `json:"programs,omitempty"`  // for every repo
+
 	cutoff time.Duration
+}
+
+// Project is what a new worktree of one repo needs.
+type Project struct {
+	Agent string   `json:"agent,omitempty"`
+	Copy  []string `json:"copy,omitempty"`  // files git does not track, as in .gitignore
+	Setup []string `json:"setup,omitempty"` // commands
+
+	Programs []ProgramRule `json:"programs,omitempty"` // come before the ones for every repo
+}
+
+const defaultWorktrees = "{main}.worktrees"
+
+// project finds the settings for a repo.
+func (c *Config) project(main string) Project {
+	for dir, p := range c.Projects {
+		if sameFolder(filepath.FromSlash(dir), main) {
+			return p
+		}
+	}
+	return Project{}
+}
+
+func (c *Config) checkProjects() error {
+	if c.Worktrees != "" && !filepath.IsAbs(filepath.FromSlash(strings.ReplaceAll(c.Worktrees, "{main}", `C:\x`))) {
+		return errors.New("worktrees: must be a full path, or start with {main}")
+	}
+	agents := map[string]string{"agent": c.Agent}
+	rules := map[string][]ProgramRule{"programs": c.Programs}
+	for dir, p := range c.Projects {
+		if !filepath.IsAbs(filepath.FromSlash(dir)) {
+			return fmt.Errorf("projects: %q is not a full path", dir)
+		}
+		agents["projects: "+dir+": agent"] = p.Agent
+		rules["projects: "+dir+": programs"] = p.Programs
+	}
+	for where, list := range rules {
+		for i, r := range list {
+			if err := r.check(); err != nil {
+				return fmt.Errorf("%s: rule %d: %w", where, i+1, err)
+			}
+		}
+	}
+	for where, a := range agents {
+		if a != "" && a != noAgent && agentProgram(a) == "" {
+			return fmt.Errorf("%s: %q is not an agent that taskmux can start", where, a)
+		}
+	}
+	return nil
 }
 
 func configPath() (string, error) {
@@ -110,6 +166,9 @@ func loadConfig() (*Config, error) {
 	if err := checkColors(cfg.Colors); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
+	if err := cfg.checkProjects(); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
 	return cfg, nil
 }
 
@@ -129,11 +188,14 @@ func updateConfig(change func(*Config)) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // commands can have && in them
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(cfg); err != nil {
 		return nil, err
 	}
-	return cfg, writeFile(p, append(b, '\n'))
+	return cfg, writeFile(p, b.Bytes())
 }
 
 func (c *Config) setCutoff(v string) error {

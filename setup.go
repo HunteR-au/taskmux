@@ -57,6 +57,20 @@ func connectionOf(name string) *connection {
 	return nil
 }
 
+var stdin = bufio.NewReader(os.Stdin)
+
+// confirm asks a question; anything but yes is no.
+func confirm(question string) bool {
+	defer lineInput(os.Stdin)()
+	fmt.Print(question + " [y/N] ")
+	answer, err := stdin.ReadString('\n')
+	if err != nil {
+		fmt.Println()
+	}
+	a := strings.ToLower(strings.TrimSpace(answer))
+	return a == "y" || a == "yes"
+}
+
 func runSetup(args []string) error {
 	fs := newFlags()
 	remove := fs.Bool("remove", false, "")
@@ -106,9 +120,7 @@ func runSetup(args []string) error {
 		fmt.Println("  -", s.text)
 	}
 	if !*yes {
-		fmt.Print("Go ahead? [y/N] ")
-		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+		if !confirm("Go ahead?") {
 			return errors.New("nothing was changed")
 		}
 	}

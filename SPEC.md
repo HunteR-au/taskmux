@@ -1,6 +1,6 @@
 # taskmux: agent status for psmux
 
-2026-12-29. All steps of the build order are done.
+2026-12-30. All steps of the build order are done. A worktree flow was added, and all its steps are done: the list shows branches, changes and worktrees; `new` starts work, `finish`, `drop` and `clean` end it. `new` copies the window of an agent on main, with rules for the programs in it, and `--fork` copies its conversation. `ui`, `dock` and `pick` have keys for all of it.
 
 ## Goal
 
@@ -8,7 +8,7 @@ One command that shows which coding agents need attention and where they are in 
 
 It is used in three ways: a quick printed table, a **watch window** on the side, or a **dock** that stays on one edge while the rest of the window shows the chosen agent.
 
-**Not in v1:** creating or killing sessions, worktrees, typing to an agent from the list, a daemon.
+**Not in v1:** typing to an agent from the list, a daemon.
 
 ## Commands
 
@@ -27,10 +27,17 @@ It is used in three ways: a quick printed table, a **watch window** on the side,
 | `taskmux hide --name <glob>` / `--cwd <path>` / `--agent <name>` | Hide everything matching, including future sessions |
 | `taskmux rules` / `taskmux unhide <rule number>` | List or remove hide rules |
 | `taskmux go <target>` | Switch psmux to that pane, by name or session ID |
-| `taskmux go --next` | Switch to the agent that has waited longest. Made for a psmux key |
+| `taskmux go --next` | Switch to the agent that has waited longest, or else has been ready longest. Made for a psmux key |
+| `taskmux new <branch>` | Branch, worktree, copied files, setup, and a psmux session with an agent and a shell, then switch to it. Options `--task`, `--fork`, `--agent`, `--from`, `--with-changes`, `--dry-run` |
+| `taskmux finish [branch] [--pr]` | Merge it and remove the worktree, session and branch; or push it and open a pull request page |
+| `taskmux drop [branch] [--yes]` | Remove it without merging, after listing what is lost |
+| `taskmux clean [--yes]` | Offer to remove worktrees whose work is merged |
+| `taskmux diff [branch\|name]` | Everything since the branch left its base, including uncommitted work and new files |
 | `taskmux setup [agent]` / `setup --remove [agent]` | Connect or disconnect agents |
 | `taskmux doctor` | Per agent: installed, connected, last report received. Also psmux, the settings, and what to do about problems |
 | `taskmux report ...` | Internal. Called by agent hooks, not by people |
+| `taskmux pane ...` | Internal. Runs in the panes that `new` makes |
+| `taskmux cleanup ...` | Internal. Ends the session that `finish` was run in |
 
 ## Output
 
@@ -51,7 +58,7 @@ Rows are grouped by status under coloured headers with counts, like the referenc
 4 hidden (1 needs you)
 ```
 
-- Group order: needs you, idle, working, unknown. Longest in that status first. Empty groups are left out.
+- Group order: needs you, ready, idle, working, unknown, no agent. Longest in that status first. Empty groups are left out.
 - The time column is how long since the status last changed.
 - `?` means an agent is running but its status is unknown. Never guess `idle`.
 - The footer always says when a hidden session needs you.
@@ -63,11 +70,14 @@ Rows are grouped by status under coloured headers with counts, like the referenc
 |---|---|
 | Group header | Bold, in the group's colour, on a slightly lighter band |
 | Needs you | Red |
+| Ready | Yellow |
 | Idle | Blue |
 | Working | Green |
-| Unknown | Grey |
+| Unknown, no agent | Grey |
 | Model | The colour of the agent running it, so you can pick out all Codex rows at a glance |
 | Session name | Bright, the most readable thing in the row |
+| Branch | Pale blue |
+| Lines added, deleted | Green, red |
 | Folder, pane | Dim |
 | Time | Green, then yellow, then red as a session **needing you** waits longer (5 and 30 minutes). Dim elsewhere |
 | Selected row | Full-width highlight |
@@ -78,18 +88,24 @@ Rows are grouped by status under coloured headers with counts, like the referenc
 
 ### Fitting the space
 
-Drop columns in this order as width shrinks: pane, folder, reason, model (shortened to 8 columns, and left out only when the window is tiny). Status symbol, session name and time always stay. A left or right dock is about 40 columns, so it uses the narrow form; a top or bottom dock uses the full row.
+Drop columns in this order as width shrinks: pane, folder, changes, branch, reason, model (shortened to 8 columns, and left out only when the window is tiny). Status symbol, session name and time always stay. A left or right dock is about 40 columns, so it uses the narrow form; a top or bottom dock uses the full row. Branch and changes are left out when no row has any.
 
 ## Keyboard interface
 
 `ui`, `dock` and `pick` share one interface on the alternate screen, so your scrollback is untouched on exit.
+
+Programs such as psmux can leave a console in a mode where `Enter` does not end a line. So taskmux puts back the input mode it found, and turns line input on whenever it asks something.
 
 | Key | Does |
 |---|---|
 | `↑` `↓` or `j` `k` | Move, skipping headers |
 | `1`-`9` | Go straight to that row |
 | `Enter` | Go to the selected agent |
-| `n` | Go to the agent that has waited longest |
+| `n` | Go to the agent that has waited longest, or else has been ready longest |
+| `d` | Show what changed. In the dock the list takes the whole window meanwhile |
+| `w` | New work: a form for the branch, the task, `--fork` and `--with-changes` |
+| `f` | Finish the selected worktree: `m` merges, `p` opens a pull request |
+| `D` | Drop the selected worktree, after a question |
 | `Tab` / `Shift+Tab` | Next / previous group |
 | `Space` | Fold or unfold the group. Remembered |
 | `/` | Filter as you type; `Esc` clears |
@@ -101,6 +117,9 @@ Drop columns in this order as width shrinks: pane, folder, reason, model (shorte
 | `?` / `q` | Help / quit |
 
 - The selection follows the session, not the row number, so a refresh never moves it onto a different agent. Row numbers stay fixed while a key is being handled.
+- `f` and `D` run `taskmux finish` and `taskmux drop` in place of the list, on an empty screen, so every check and question is the same. They are separate processes, because the one that finishes work has to end before its own session can.
+- `w` does the work of `taskmux new` in the same process, because the new pane is needed to go to it. It copies the window that the form named, or stops when that agent is gone.
+- When the picker's popup belongs to the session that ends, Windows gives it 5 seconds to close, and it holds the folder until then. So the helper waits up to 10.
 - The mouse works too: click to select, double-click to go.
 - Rows without a psmux pane can be selected, but `Enter` explains why it cannot go there.
 
@@ -115,6 +134,8 @@ Drop columns in this order as width shrinks: pane, folder, reason, model (shorte
 - It does not bring the other terminal window to the front.
 
 Checked on 3.4.0: switching another window's client from outside works with `select-window`, `select-pane`, then `switch-client -c <client> -t <session>`. The three calls took about 155 ms.
+
+Every session has a server process of its own, and only the one that has the client can switch it. psmux sends `switch-client` to the newest session, so after a detached session was made it did nothing, without an error, until the next key press. `TMUX` with the port of the client's session, and no `-L`, sends it to the right one. That session changes with every switch, so taskmux asks for it again each time instead of using the last refresh, checks that the window really switched, and tries once more if not. When you choose agents quickly, the last one wins.
 
 ### 2. Dock
 
@@ -230,6 +251,93 @@ The extension asks `ctx.isIdle()` three times a second instead of following even
 - `serve`, `mcp`, `app-server` and similar commands are not sessions.
 - Each pane gives at most one row: the agent that started first. Others in that pane were started by it.
 - The row goes away as soon as a better source lists the same pane.
+
+## Git
+
+**Branches and worktrees** are read from the files in `.git` (`HEAD`, `commondir`, `worktrees/*/gitdir`) at every refresh, without starting git. This also finds worktrees that Claude Code or you made. Repos are found through the folders of sessions and panes, and through `projects` in the settings.
+
+**Counts** come from git in the background: at most four at a time, every 10 seconds per checkout, or 20 times as long as the last count took. Git runs with `GIT_OPTIONAL_LOCKS=0`, so it never blocks an agent's own git commands, and without external diff programs.
+
+**The base** is the first of these that exists, and the comparison starts at the nearest merge base with it or with its version on `origin`, because a local main is often behind:
+
+1. `branch.<name>.taskmuxbase` in git config, if that branch still exists
+2. the default branch of `origin`
+3. `main` or `master`
+4. the branch of the main checkout
+
+**`diff`** makes a temporary copy of git's index and adds the new files to it, so they show up without changing the real index. In the interface it stops `less` from closing at once after a short diff.
+
+**Ready** is idle, plus: it has worked since it started, it is in a psmux pane, and you have not looked since it stopped. Looking is going to it with `taskmux`, or using a psmux client that shows its pane; for Esc, up to 2 seconds before it stopped counts too. psmux only notes keys, not that you watch, so an agent that finishes in front of you is ready until you press one. Nothing that finished before `taskmux` first kept track is ready, and nothing older than 30 days.
+
+Whether it has worked comes from `promptedAt` in Claude Code's session file, or, in versions without it, from a status change more than 5 seconds after the start. For other agents it is kept with their reports.
+
+## Starting work
+
+`new` checks everything first and changes nothing until it knows the branch, folder, agent and session name are free. Then:
+
+1. **Worktree.** `git worktree add`, from the commit in the main checkout or `--from`. The branch it came from is kept in `branch.<name>.taskmuxbase`, which git deletes with the branch.
+2. **Changes,** with `--with-changes`: `git stash push --include-untracked`, then `git stash apply --index` in the worktree. The stash is dropped only once the session runs.
+3. **Files.** `copy` patterns and `.worktreeinclude` go to `git ls-files --others --ignored`. Only regular files are copied, never through a link that leaves the repo, and nothing is overwritten.
+4. **Session,** named `<repo>-<branch>`: a copy of a window, or the agent in one window and a shell in a second.
+
+If a step fails, the ones before it are undone in reverse order.
+
+- **`taskmux pane`** runs in each pane: the setup or the program first, then a shell. Its instructions are one base64 argument, so quotes and line breaks in a task survive every shell, and nothing is written to disk. Other programs of the same user can see the task in the process list, as with any command line.
+- **Tasks and scripts.** npm's `.cmd` launchers go through `cmd.exe`, which changes quotes, `%` and line breaks. So `taskmux` reads the script's path from the launcher and starts node itself. When it cannot, `--task` is refused.
+- **Ctrl+C.** Go's `signal.Ignore` does not work on Windows; the signal has to be received.
+- **Environment.** The variables that Claude Code sets for its own commands are left out, and so is an active `.venv`. Otherwise an agent started from Claude Code would take itself for part of that session.
+- **The spare server.** psmux keeps one ready, started in the folder of the first session, and it holds that folder after the session has ended. `new` starts its sessions with `PSMUX_NO_WARM=1`.
+- **Deleting.** Never `git worktree remove` on an existing folder: with git 2.33 on Windows it follows junctions and empties what they point to. `taskmux` renames the folder first, which fails as a whole when a program uses it, and deletes it after that.
+
+Tested in psmux 3.4.0 with a stand-in agent: a task with quotes and line breaks, setup that works and fails, moved changes, Ctrl+C in the agent and the shell, and folders being free after the session. Real Claude Code 2.1.270 was started without a task.
+
+## Copying a window
+
+- **Which one:** a window with an agent whose folder is in the main checkout, and that `new` can start. First the window it runs in, then the one on screen in the session that was used last.
+- **Layout:** as many panes, split one by one with the `tiled` layout in between to make room, then `select-layout` with the original's `#{window_layout}`. A zoomed window reports next to no room for its other panes, so then the structure stays and the sizes become even.
+- **Programs** are found by console, because Git Bash loses parent processes. The one that counts is the first in the pane that is not a shell waiting for commands. A shell with a script, such as npm's in Git Bash, is a program.
+- **Starting them again:** the same .exe with the same arguments, after editing. A script of Git's shell is started through `bash.exe -lc`, which finds Git's other programs. With `venv`, that folder comes first, and `py` or `python3.12` becomes `python.exe`: an environment has no other name for it, and `py -3.12` would run the Python outside it. Programs from the Windows store cannot be started by the path they run from, so those are looked up on PATH.
+- **Folder:** the one psmux reports. For `py` that is `C:\Windows`, where the launcher goes, so there it is the folder of the Python that it started, read from that process.
+- **Commands from the settings** run in psmux's default shell, whatever shell the pane has.
+- **Setup** runs in the first plain shell of the copy, or else in a window of its own. The panes that wait for it look for a named Windows event, so nothing is written to disk; when the setup pane is closed, they stop waiting.
+- **Ports:** ten per worktree between 20000 and 29999, kept in `branch.<name>.taskmuxport`. Skipped when another worktree of the repo has them, when something listens on one, or when Windows keeps it for itself.
+- **PowerShell:** psmux follows `cd` there through a hook that it adds to the shells it starts itself. `taskmux pane` adds the same.
+
+Tested in psmux 3.4.0 with a stand-in agent, real npm in Git Bash, a Python server in a `.venv`, PowerShell, an uneven and a zoomed window, and setup that fails. Again with PowerShell as psmux's shell and `py` as the only Python on PATH.
+
+## Forking a conversation
+
+| Agent | Command, in the worktree |
+|---|---|
+| Claude Code | `claude --resume <id> --fork-session` |
+| Codex | `codex fork -C . <id>`; without `-C` it asks which folder to use |
+| pi | `pi --fork <id>` |
+
+- The conversation is the one in the copied window. No such window, another `--agent`, an unknown conversation or one without a prompt yet is refused before anything is made.
+- Claude and pi find a conversation by its id from any folder, and save the copy under a new id in the new folder's history.
+- The task starts with a note that names the worktree and the main checkout, and says when uncommitted changes were left behind.
+
+Tested with pi 0.80.3 in psmux, with a local stand-in for the model. Claude Code 2.1.270 opened the copy from another folder, but its sign-in had expired, so it did not answer. Codex is from its source only.
+
+## Finishing work
+
+The order is: check, merge, move windows to another session, end the session, check again, rename the folder, delete it, delete the branch.
+
+- **What belongs to a worktree:** the psmux session that `new` made for it (`branch.<name>.taskmuxsession`), and every session with all its panes in the folder. Any other pane in the folder blocks the removal, so a session that only visits it is never ended.
+- **Never removed:** the main checkout, a locked worktree, one with submodules, and one with another worktree inside. Also nothing at all when psmux or Claude Code could not be asked what is open.
+- **Merge:** in whichever checkout has the base open, with `--no-ff --commit --no-squash`, so git settings cannot change that. After a conflict or a refusing hook, `git merge --abort`. Before anything is removed, the commit must really be in the base.
+- **Second check:** the commit and the list of uncommitted files must be the same as when you ran the command. Otherwise everything stays, because an agent can write something at the last moment. `bash.exe.stackdump` does not count; Git Bash leaves it when psmux ends it.
+- **From inside:** psmux ends everything below its panes, so a helper does the work. It is only safe once the `taskmux` that started it has ended, and it waits for that. It has no window, so its problems go to `~/.taskmux/last-cleanup-problem.txt`, which the list and `doctor` show.
+
+**Already merged** means one of these, for the base or its version on `origin`:
+
+1. The commit is in it. A branch that nobody committed on looks the same, so its reflog and the base's own line of commits tell the two apart.
+2. `git cherry` finds every commit there as another one, and there are no merge commits, which it does not mention.
+3. `git cherry` finds one commit with all the changes together, made with `git commit-tree`.
+
+A branch that was only deleted on `origin` proves nothing. `clean` offers it with the commits that would be lost.
+
+Tested in psmux 3.4.0 with a throwaway repo and a stand-in agent: finishing from inside and outside the session, conflicts, dropping, a folder in use, pushing to a local remote, and a squashed branch. Not tested: a push to GitHub and the page it opens, and a real agent in the session.
 
 ## Session to pane
 

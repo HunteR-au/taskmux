@@ -133,7 +133,7 @@ func TestParseClaude(t *testing.T) {
 }
 
 func TestFindPane(t *testing.T) {
-	panes := append(parsePanes("", "0|0|%1|@1|100|C:\\x|work\r\n1|2|%4|@2|200|C:\\y|a|b\n"), parsePanes("x", "0|0|%1|@1|300|C:\\x|work")...)
+	panes := append(parsePanes("", "0|0|%1|@1|100|11|C:\\x|work\r\n1|2|%4|@2|200|01|C:\\y|a|b\n"), parsePanes("x", "0|0|%1|@1|300|11|C:\\x|work")...)
 	if len(panes) != 3 || panes[1].Session != "a|b" || panes[1].Target() != "a|b:1.2" {
 		t.Fatalf("panes = %+v", panes)
 	}
@@ -180,7 +180,7 @@ func TestRowsFitEveryWidth(t *testing.T) {
 	s.Reason = "permission prompt"
 	s.Pane = &Pane{Session: "a-long-session-name", Window: 10, Index: 2}
 	for w := 24; w <= maxWidth; w++ {
-		row := renderRow(s, 12, w, w%2 == 0, t0)
+		row := renderRow(s, 12, w, w%2 == 0, t0, extras{w%3 > 0, w%3 > 1})
 		if got := ansi.StringWidth(row); got != w {
 			t.Fatalf("width %d: row is %d wide: %q", w, got, ansi.Strip(row))
 		}
@@ -189,7 +189,7 @@ func TestRowsFitEveryWidth(t *testing.T) {
 			t.Fatalf("width %d lost the symbol, name or time: %q", w, plain)
 		}
 	}
-	if !strings.Contains(ansi.Strip(renderRow(s, 1, maxWidth, false, t0)), "permission prompt") {
+	if !strings.Contains(ansi.Strip(renderRow(s, 1, maxWidth, false, t0, extras{true, true})), "permission prompt") {
 		t.Error("a wide row should show the reason")
 	}
 }

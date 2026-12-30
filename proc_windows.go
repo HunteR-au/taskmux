@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -155,4 +157,63 @@ func processStart(pid uint32) (int64, bool) {
 		return 0, false
 	}
 	return created.Nanoseconds(), true
+}
+
+// imagePath is the full path of the .exe that a process runs, or "".
+func imagePath(pid uint32) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// isUs is true for this process, for the helper that taskmux runs in the
+// panes it makes, and for the console's own.
+func isUs(pid uint32, argv []string) bool {
+	name := programName(argv[0])
+	return pid == uint32(os.Getpid()) || name == "conhost" || name == "openconsole" || name == "taskmux" && len(argv) > 1 && argv[1] == "pane"
+}
+
+// processFolder is the current folder of a process, or "". Windows has no
+// call for it, so it is read from where the process keeps it.
+func processFolder(pid uint32) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_VM_READ, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	read := func(at, to unsafe.Pointer, size uintptr) bool {
+		var n uintptr
+		return at != nil && windows.ReadProcessMemory(h, uintptr(at), (*byte)(to), size, &n) == nil && n == size
+	}
+	var info windows.PROCESS_BASIC_INFORMATION
+	if windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil) != nil {
+		return ""
+	}
+	var peb windows.PEB
+	var params windows.RTL_USER_PROCESS_PARAMETERS
+	if !read(unsafe.Pointer(info.PebBaseAddress), unsafe.Pointer(&peb), unsafe.Sizeof(peb)) ||
+		!read(unsafe.Pointer(peb.ProcessParameters), unsafe.Pointer(&params), unsafe.Sizeof(params)) {
+		return ""
+	}
+	path := params.CurrentDirectory.DosPath
+	if path.Length == 0 || path.Length%2 != 0 {
+		return ""
+	}
+	buf := make([]uint16, path.Length/2)
+	if !read(unsafe.Pointer(path.Buffer), unsafe.Pointer(&buf[0]), uintptr(path.Length)) {
+		return ""
+	}
+	dir := windows.UTF16ToString(buf)
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	return filepath.Clean(dir)
 }
