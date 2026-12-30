@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -221,12 +220,12 @@ func comesBack(ctx context.Context, dir, ref, start, head string) bool {
 	// An index of its own, so that nothing of the repo's changes.
 	index := "GIT_INDEX_FILE=" + filepath.Join(tmp, "index")
 	read := git.Command(ctx, dir, "read-tree", ref)
-	read.Env = append(read.Env, index)
+	git.SetEnv(read, index)
 	if read.Run() != nil {
 		return false
 	}
 	apply := git.Command(ctx, dir, "apply", "--cached", "--check", "-")
-	apply.Env = append(apply.Env, index)
+	git.SetEnv(apply, index)
 	apply.Stdin = strings.NewReader(diff)
 	return apply.Run() == nil
 }
@@ -253,7 +252,7 @@ func squashed(ctx context.Context, dir, start, head string) string {
 		return "" // no changes in the end, which would look like any other empty commit
 	}
 	cmd := git.Command(ctx, dir, "-c", "commit.gpgsign=false", "commit-tree", head+"^{tree}", "-p", start, "-m", "taskmux")
-	cmd.Env = append(cmd.Env, "GIT_AUTHOR_NAME=taskmux", "GIT_AUTHOR_EMAIL=taskmux", "GIT_COMMITTER_NAME=taskmux", "GIT_COMMITTER_EMAIL=taskmux")
+	git.SetEnv(cmd, "GIT_AUTHOR_NAME=taskmux", "GIT_AUTHOR_EMAIL=taskmux", "GIT_COMMITTER_NAME=taskmux", "GIT_COMMITTER_EMAIL=taskmux")
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -582,13 +581,11 @@ func PullRequestPage(origin, pushed, base, branch string) string {
 }
 
 // gitShown runs a command in this window, so that git can ask for a password
-// and show its progress.
+// and show its progress. For a checkout of a distro it is that distro's git,
+// started as its user would, with the keys that are known there.
 func gitShown(ctx context.Context, dir string, args ...string) error {
 	defer platform.LineInput(os.Stdin)()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = git.Env()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	return git.SideOf(dir).Shown(ctx, dir, true, args...).Run()
 }
 
 var statusWords = map[byte]string{'?': "new", 'A': "new", 'D': "deleted", 'U': "conflict"}

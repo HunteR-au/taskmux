@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -126,7 +125,7 @@ func (v *DiffView) Run() error {
 	if err != nil {
 		return err
 	}
-	env := git.Env()
+	var env []string
 	files, err := c.Untracked(ctx)
 	if err != nil {
 		return err
@@ -145,8 +144,8 @@ func (v *DiffView) Run() error {
 		// Git makes less quit at once when everything fits on the screen.
 		env = append(env, "LESS="+strings.TrimSpace(os.Getenv("LESS")+" -R -+F"))
 	}
-	check := exec.Command("git", "-C", c.Root, "diff", "--quiet", "--no-ext-diff", commit, "--")
-	check.Env = env
+	check := git.Command(ctx, c.Root, "diff", "--quiet", "--no-ext-diff", commit, "--")
+	git.SetEnv(check, env...)
 	if check.Run() == nil {
 		v.None = fmt.Sprintf("%s: no changes since %s", c.Branch, name)
 		if !v.Stay {
@@ -154,8 +153,8 @@ func (v *DiffView) Run() error {
 		}
 		return nil
 	}
-	cmd := exec.Command("git", "-C", c.Root, "diff", commit, "--")
-	cmd.Env = env
+	cmd := git.SideOf(c.Root).Shown(ctx, c.Root, false, "diff", commit, "--")
+	git.SetEnv(cmd, env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = v.In, v.Out, v.Errs
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("git diff: %w", err)

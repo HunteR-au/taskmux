@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"taskmux/internal/agent/names"
 	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
+	"taskmux/internal/wsl"
 )
 
 const NoWarm = "PSMUX_NO_WARM"
@@ -61,14 +63,41 @@ const LongestTask = 12 << 10
 func AgentCommand(agent, task string, options ...string) ([]string, error) {
 	program := names.Program(agent)
 	if program == "" {
-		return nil, fmt.Errorf("cannot start %q; choose one of claude, codex, opencode, gemini, copilot, pi, cursor, antigravity or none", agent)
+		return nil, errNoSuchAgent(agent)
 	}
 	path, err := exec.LookPath(program)
 	if err != nil {
 		return nil, fmt.Errorf("%s: not found on PATH", program)
 	}
 	argv, direct := unwrap(path)
-	argv = append(argv, options...)
+	if task != "" && !direct {
+		if _, known := taskArgs[agent]; known {
+			return nil, fmt.Errorf("%s starts through a script that can change the text of a task; leave out --task", path)
+		}
+	}
+	return withTask(agent, append(argv, options...), task)
+}
+
+func errNoSuchAgent(agent string) error {
+	return fmt.Errorf("cannot start %q; choose one of claude, codex, opencode, gemini, copilot, pi, cursor, antigravity or none", agent)
+}
+
+// AgentCommandIn is AgentCommand for an agent in a distro of WSL. The helper
+// there finds the program, as the user's shell would, so only its name is
+// given. found are the agents that the distro has; nil when that is not known.
+func AgentCommandIn(distro string, found []string, agent, task string, options ...string) ([]string, error) {
+	program := names.Program(agent)
+	if program == "" {
+		return nil, errNoSuchAgent(agent)
+	}
+	if found != nil && !slices.Contains(found, agent) {
+		return nil, fmt.Errorf("%s: not found in %s of WSL, where this agent would run", program, distro)
+	}
+	return withTask(agent, append([]string{program}, options...), task)
+}
+
+// withTask adds a task to the command that starts an agent.
+func withTask(agent string, argv []string, task string) ([]string, error) {
 	if task == "" {
 		return argv, nil
 	}
@@ -76,8 +105,6 @@ func AgentCommand(agent, task string, options ...string) ([]string, error) {
 	switch {
 	case !known:
 		return nil, fmt.Errorf("taskmux does not know how to give %s a task; leave out --task", agent)
-	case !direct:
-		return nil, fmt.Errorf("%s starts through a script that can change the text of a task; leave out --task", path)
 	case len(task) > LongestTask:
 		return nil, fmt.Errorf("the task is too long (over %d KB); put it in a file and name that file", LongestTask>>10)
 	case strings.ContainsRune(task, 0):
@@ -140,6 +167,11 @@ type PaneJob struct {
 	Shell  string            `json:"shell,omitempty"`  // to type in; otherwise the default of psmux
 	Distro string            `json:"distro,omitempty"` // for wsl.exe as that shell: which one
 	Lines  string            `json:"lines,omitempty"`  // the shell for commands from the settings, when it is another one
+
+	// Inside is the distro of WSL whose helper does the job, in place of
+	// taskmux.exe: it starts Run there, in Dir, and then a shell.
+	Inside string `json:"-"`
+	Dir    string `json:"dir,omitempty"` // as the distro calls it
 }
 
 // Command is what the job starts, for people to read, or "".
@@ -161,6 +193,19 @@ func (j PaneJob) Args(exe string) ([]string, error) {
 		return nil, err
 	}
 	return []string{exe, "pane", base64.RawURLEncoding.EncodeToString(b)}, nil
+}
+
+// ArgsInside is Args for a job that the helper in a distro does. Nothing
+// between here and the helper is a shell: the job is one argument, and the
+// task in it reaches the agent as it was written.
+func (j PaneJob) ArgsInside(helper, dir string) ([]string, error) {
+	b, err := json.Marshal(PaneJob{Run: j.Run, Env: j.Env, Dir: dir})
+	if err != nil {
+		return nil, err
+	}
+	// The helper goes to the folder itself. wsl.exe starts the program
+	// somewhere else when it cannot go where it was told.
+	return []string{wsl.Exe(), "-d", j.Inside, "--cd", "~", "-e", helper, "pane", base64.RawURLEncoding.EncodeToString(b)}, nil
 }
 
 func RunPane(args []string) error {
@@ -229,6 +274,17 @@ func (j PaneJob) Environment(from []string) []string {
 	for k, v := range j.Env {
 		env = append(env, k+"="+v)
 	}
+	if platform.ProgramName(j.Shell) == "wsl" {
+		// A distro gets only the variables that this names, and with /p
+		// its own name for a folder.
+		list := "TASKMUX_MAIN/p:TASKMUX_ROOT/p:TASKMUX_BRANCH:TASKMUX_PORT"
+		for _, kv := range from {
+			if name, value, _ := strings.Cut(kv, "="); strings.EqualFold(name, "WSLENV") && value != "" {
+				list = value + ":" + list
+			}
+		}
+		env = append(env, "WSLENV="+list)
+	}
 	return env
 }
 
@@ -253,7 +309,7 @@ func (j PaneJob) setUp() {
 func (j PaneJob) runLines(what string, lines []string, dir string) bool {
 	for i, line := range lines {
 		fmt.Printf("taskmux: %s %d of %d: %s\n", what, i+1, len(lines), line)
-		cmd := ShellCommand(cmp.Or(j.Lines, j.Shell), line)
+		cmd := ShellCommandIn(cmp.Or(j.Lines, j.Shell), j.Distro, line)
 		cmd.Dir = dir
 		if err := here(cmd); err != nil {
 			fmt.Printf("taskmux: this step failed (%v), so the rest was skipped\n", err)
@@ -288,7 +344,7 @@ func (j PaneJob) start(ctrlC <-chan os.Signal) {
 	}
 	var cmd *exec.Cmd
 	if j.Line != "" {
-		cmd = ShellCommand(cmp.Or(j.Lines, j.Shell), j.Line)
+		cmd = ShellCommandIn(cmp.Or(j.Lines, j.Shell), j.Distro, j.Line)
 	} else {
 		file, err := FindProgram(j.Run[0], j.Venv)
 		if err != nil {
@@ -425,7 +481,11 @@ func renameOwnWindow(name string) {
 }
 
 // ShellCommand runs one line the way the shell would when you type it.
-func ShellCommand(shell, line string) *exec.Cmd {
+func ShellCommand(shell, line string) *exec.Cmd { return ShellCommandIn(shell, "", line) }
+
+// ShellCommandIn is ShellCommand with the distro for wsl.exe as the shell, or
+// "" for the default one.
+func ShellCommandIn(shell, distro, line string) *exec.Cmd {
 	switch platform.ProgramName(shell) {
 	case "bash", "sh", "zsh":
 		return exec.Command(shell, "-lc", line)
@@ -439,7 +499,11 @@ func ShellCommand(shell, line string) *exec.Cmd {
 		// It hands the rest of its command line to the shell of the distro
 		// as it is, which is what typing the line there would do.
 		cmd := exec.Command(shell)
-		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `wsl.exe --shell-type login -- ` + line}
+		if wsl.ValidName(distro) {
+			cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `wsl.exe -d ` + distro + ` --shell-type login -- ` + line}
+		} else {
+			cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `wsl.exe --shell-type login -- ` + line}
+		}
 		return cmd
 	}
 	return exec.Command(shell, "-c", line)

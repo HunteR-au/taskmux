@@ -33,6 +33,8 @@ func run(args []string) error {
 		return connect.RunSetup(args[1:])
 	case "snapshot":
 		return json.NewEncoder(os.Stdout).Encode(inside.Snapshot(context.Background()))
+	case "pane": // taskmux new starts an agent in this distro
+		return inside.RunPane(args[1:])
 	case "host": // taskmux.exe says where it is
 		return inside.SetHost(os.Stdin)
 	}

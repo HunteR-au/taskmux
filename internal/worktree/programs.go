@@ -465,14 +465,14 @@ const (
 
 // pickPort finds ports that nothing uses, and no other worktree of the repo.
 // Repos start at different ones, because their servers may not run now.
-func pickPort(repo string, taken map[int]bool) int {
+func pickPort(repo string, taken map[int]bool, free func(first int) bool) int {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(strings.ToLower(repo)))
 	groups := (LastPort - FirstPort) / config.PortsEach
 	start := int(h.Sum32() % uint32(groups))
 	for i := range groups {
 		port := FirstPort + (start+i)%groups*config.PortsEach
-		if !taken[port] && portsFree(port) {
+		if !taken[port] && free(port) {
 			return port
 		}
 	}

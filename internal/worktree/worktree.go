@@ -26,6 +26,7 @@ import (
 	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
 	"taskmux/internal/session"
+	"taskmux/internal/wsl"
 )
 
 // NewWork is what `taskmux new` is about to make.
@@ -50,6 +51,12 @@ type NewWork struct {
 	Fork    bool     // it goes on with a copy of the other agent's conversation
 	Told    bool     // the copy hears about its new folder, with its task
 	Port    int      // the first of its own ports
+
+	// The distro of WSL that the work is done in: its git makes the
+	// worktree, and the agent starts there. Empty for Windows. See pickSide.
+	distro string
+	inside *wsl.Snapshot // what its helper said; nil when it has none
+	mount  string        // where it shows the drives of Windows
 
 	Copy    *session.Session // was chosen in the list, to copy its window
 	Window  *Window          // the one to copy; nil for the agent and a shell
@@ -157,8 +164,9 @@ func (w *NewWork) Prepare(ctx context.Context, cfg *config.Config, dir, branch, 
 	if err := w.pickFolder(cfg); err != nil {
 		return err
 	}
+	var snap discover.Snapshot
 	if w.Look != nil {
-		snap := w.Look(ctx)
+		snap = w.Look(ctx)
 		s := w.Copy
 		if s == nil {
 			s = ChooseWindow(snap, w.Main, OwnWindowPane(snap.Panes))
@@ -172,10 +180,13 @@ func (w *NewWork) Prepare(ctx context.Context, cfg *config.Config, dir, branch, 
 			}
 		}
 	}
+	if err := w.pickSide(snap); err != nil {
+		return err
+	}
 	if err := w.checkDirty(ctx); err != nil {
 		return err
 	}
-	if err := w.PickAgent(cfg, agent, task); err != nil {
+	if err := w.PickAgent(ctx, cfg, agent, task); err != nil {
 		return err
 	}
 	w.Port = w.pickPort(ctx)
@@ -286,18 +297,26 @@ func (w *NewWork) pickFolder(cfg *config.Config) error {
 	return nil
 }
 
-func (w *NewWork) PickAgent(cfg *config.Config, agent, task string) error {
+func (w *NewWork) PickAgent(ctx context.Context, cfg *config.Config, agent, task string) error {
 	copied := ""
 	if w.Window != nil {
 		copied = w.Window.Agent.Agent
 	}
-	for _, a := range []string{agent, copied, w.Project.Agent, cfg.Agent, InstalledAgent()} {
-		if w.Agent = a; a != "" {
-			break
+	w.Agent = cmp.Or(agent, copied, w.Project.Agent, cfg.Agent)
+	// In a distro the agent is one of the distro, and not looked for here.
+	var there []string
+	if w.distro != "" && w.Agent != names.NoAgent {
+		if there = agentsIn(ctx, w.distro); w.Agent == "" && len(there) > 0 {
+			w.Agent = there[0]
 		}
+	} else if w.Agent == "" {
+		w.Agent = InstalledAgent()
 	}
 	switch w.Agent {
 	case "":
+		if w.distro != "" {
+			return fmt.Errorf("no agent was found in %s of WSL; use --agent none for only a shell", w.distro)
+		}
 		return errors.New("no agent was found on PATH; use --agent none for only a shell")
 	case names.NoAgent:
 		if task != "" {
@@ -318,7 +337,14 @@ func (w *NewWork) PickAgent(cfg *config.Config, agent, task string) error {
 			task = w.forkTask(task)
 		}
 	}
-	w.Argv, err = AgentCommand(w.Agent, task, options...)
+	if w.distro == "" {
+		w.Argv, err = AgentCommand(w.Agent, task, options...)
+		return err
+	}
+	if _, err := w.helper(); err != nil {
+		return err
+	}
+	w.Argv, err = AgentCommandIn(w.distro, there, w.Agent, task, options...)
 	return err
 }
 
@@ -339,7 +365,7 @@ func (w *NewWork) pickPort(ctx context.Context) int {
 			taken[n] = true
 		}
 	}
-	return pickPort(w.Main.Root, taken)
+	return pickPort(w.Main.Root, taken, freeGroup(listening(ctx, w.portsDistro())))
 }
 
 func (w *NewWork) checkDirty(ctx context.Context) error {
@@ -362,7 +388,7 @@ func (w *NewWork) checkDirty(ctx context.Context) error {
 	// The new worktree is such a repo too, once it is made: git stash would
 	// try to take it along, and fail.
 	if w.Move && platform.InsideFolder(w.Root, w.Main.Root) {
-		if _, err := git.Run(ctx, w.Main.Root, "check-ignore", "-q", "--", w.Root); err != nil {
+		if _, err := git.Run(ctx, w.Main.Root, "check-ignore", "-q", "--", w.Main.Side().Path(w.Root)); err != nil {
 			return fmt.Errorf("--with-changes cannot be used while new worktrees go into the main checkout, in %s; let git ignore that folder first", filepath.Dir(w.Root))
 		}
 	}
@@ -402,7 +428,7 @@ func (w *NewWork) filesToCopy(ctx context.Context) ([]string, error) {
 	}
 	include := filepath.Join(w.Main.Root, ".worktreeinclude")
 	if st, err := os.Stat(include); err == nil && st.Mode().IsRegular() {
-		found, err := list("--exclude-from=" + include)
+		found, err := list("--exclude-from=" + w.Main.Side().Path(include))
 		if err != nil {
 			return nil, err
 		}
@@ -476,6 +502,13 @@ func (w *NewWork) Describe(out io.Writer, all bool) {
 	line := func(what, text string) { fmt.Fprintf(out, "%-9s%s\n", what, platform.Clean(text)) }
 	line("Branch", w.Branch+" ("+w.from+")")
 	line("Folder", w.Root)
+	if w.distro != "" {
+		text := w.distro + ", whose git makes the worktree"
+		if len(w.Argv) > 0 {
+			text += ", and where the agent starts"
+		}
+		line("WSL", text)
+	}
 	if n := len(w.Copies); n > 0 {
 		text := strings.Join(w.Copies[:min(n, 5)], ", ")
 		if n > 5 {
@@ -483,7 +516,7 @@ func (w *NewWork) Describe(out io.Writer, all bool) {
 		}
 		line("Copy", text)
 	}
-	for _, s := range (Values{w.Main.Root, w.Root, w.Branch, w.Port}).expandAll(w.Project.Setup) {
+	for _, s := range w.setupLines() {
 		line("Setup", s)
 	}
 	line("Session", w.Session)
@@ -603,7 +636,7 @@ func (w *NewWork) Make(ctx context.Context) (pane *psmux.Pane, err error) {
 			return nil, err
 		}
 	}
-	if err := CopyFiles(w.Main.Root, w.Root, w.Copies); err != nil {
+	if err := w.copyFiles(ctx); err != nil {
 		return nil, fmt.Errorf("copying files: %w", err)
 	}
 	if pane, err = w.startSession(ctx); err != nil {
@@ -615,16 +648,43 @@ func (w *NewWork) Make(ctx context.Context) (pane *psmux.Pane, err error) {
 	return pane, nil
 }
 
+// copyFiles brings the files that git does not track. Between two folders of
+// one distro that is done there.
+func (w *NewWork) copyFiles(ctx context.Context) error {
+	if w.Main.Distro != "" {
+		return copyInDistro(ctx, w.Main.Distro, w.linux(w.Main.Root), w.linux(w.Root), w.Copies)
+	}
+	return CopyFiles(w.Main.Root, w.Root, w.Copies)
+}
+
+// AddWorktree makes the worktree, with the git of the side that the work is
+// done on. That git owns it from then on: a worktree has full paths in its
+// files, as its git names folders, and no other git can follow them.
+//
+// For a repo on a drive of Windows and an agent in a distro, the distro's git
+// makes it, with paths such as /mnt/g/repo. git.SideOf knows such a worktree
+// again by those paths, and by the note of the distro that is left with it.
+// When both gits are new enough for relative paths, those are used: then
+// either git can work in it, and it counts as one of Windows.
 func (w *NewWork) AddWorktree(ctx context.Context) error {
 	made := w.Start != "" || w.remote != ""
+	side := git.Side{Distro: w.distro}
+	root := side.Path(w.Root)
+	if root == "" {
+		return fmt.Errorf("%s of WSL cannot reach %s", w.distro, w.Root)
+	}
+	across := w.distro != "" && w.Main.Distro == "" // the repo is on a drive, and the distro works in it
 	args := []string{"worktree", "add", "--quiet"}
+	if across && git.RelativePaths(ctx, w.Main.Root, side, w.Main.Side()) {
+		args, across = append(args, "--relative-paths"), false
+	}
 	switch {
 	case w.remote != "":
-		args = append(args, "--track", "-b", w.Branch, "--", w.Root, w.remote)
+		args = append(args, "--track", "-b", w.Branch, "--", root, w.remote)
 	case w.Start != "":
-		args = append(args, "--no-track", "-b", w.Branch, "--", w.Root, w.Start)
+		args = append(args, "--no-track", "-b", w.Branch, "--", root, w.Start)
 	default:
-		args = append(args, "--", w.Root, w.Branch)
+		args = append(args, "--", root, w.Branch)
 	}
 	was := w.commit(ctx, "refs/heads/"+w.Branch)
 	// A worktree that is there although ours was not made is somebody else's:
@@ -664,10 +724,19 @@ func (w *NewWork) AddWorktree(ctx context.Context) error {
 		}
 		return nil
 	})
-	if err := git.Change(ctx, w.Main.Root, args...); err != nil {
+	if err := side.Change(ctx, w.Main.Root, args...); err != nil {
 		return err
 	}
 	added = true
+	if across {
+		c := git.Open(w.Root)
+		if c == nil || !c.Linked {
+			return fmt.Errorf("cannot read the worktree that the git of %s made in %s", w.distro, w.Root)
+		}
+		if err := git.NoteDistro(c, w.distro); err != nil {
+			return err
+		}
+	}
 	if w.Base != "" {
 		if err := set(git.BaseConfig(w.Branch), w.Base); err != nil {
 			return err
@@ -690,7 +759,16 @@ func (w *NewWork) AddWorktree(ctx context.Context) error {
 // follows links to other folders and empties those, and when a program still
 // uses the folder it deletes the files before it fails. Renaming either works
 // for the whole folder or changes nothing.
+//
+// The git that made the worktree removes it. In a distro that git does all of
+// it: Linux removes a link and not what it leads to, and a program that is in
+// the folder does not stop it, nor a rename. So nothing here can tell that
+// the folder is in use there; the callers have looked at what is open.
 func DeleteWorktree(ctx context.Context, main *git.Checkout, root string, patience time.Duration) error {
+	side := git.SideOf(root)
+	if _, _, ok := wsl.FromShare(root); ok {
+		return side.Change(ctx, main.Root, "worktree", "remove", "--force", "--", side.Path(root))
+	}
 	gone := fmt.Sprintf("%s.removing-%d", root, os.Getpid())
 	var err error
 	for began := time.Now(); ; { // a program that just ended can hold it for a moment
@@ -702,7 +780,9 @@ func DeleteWorktree(ctx context.Context, main *git.Checkout, root string, patien
 	if err != nil {
 		return fmt.Errorf("a program still uses %s, so it was left as it is", root)
 	}
-	if err := git.Change(ctx, main.Root, "worktree", "remove", "--force", "--", root); err != nil {
+	// A worktree on a drive that a distro's git made: Windows removes the
+	// folder, and that git its note of it, which only it can read.
+	if err := side.Change(ctx, main.Root, "worktree", "remove", "--force", "--", side.Path(root)); err != nil {
 		if rerr := os.Rename(gone, root); rerr != nil {
 			return fmt.Errorf("%w; the folder is now %s", err, gone)
 		}
@@ -830,14 +910,15 @@ type panePlan struct {
 // PlanPanes decides what each pane does. Without a window to copy, that is the
 // agent in one window and a shell in a second.
 func (w *NewWork) PlanPanes(rules []config.ProgramRule) {
-	v := Values{w.Main.Root, w.Root, w.Branch, w.Port}
-	setup := PaneJob{Setup: v.expandAll(w.Project.Setup), SetupIn: w.Root, Shell: w.shell}
+	v := w.values("")
+	shell, distro := w.ownShell()
+	setup := PaneJob{Setup: w.values(distro).expandAll(w.Project.Setup), SetupIn: w.Root, Shell: shell, Distro: distro}
 	if len(setup.Setup) > 0 {
 		setup.Signal = fmt.Sprintf("%d-%x", os.Getpid(), time.Now().UnixNano())
 	}
 	if w.Window == nil {
 		if setup.Rename = len(setup.Setup) > 0; len(w.Argv) > 0 {
-			w.Panes = []panePlan{{Job: PaneJob{Run: w.Argv, Shell: w.shell}}}
+			w.Panes = []panePlan{{Job: PaneJob{Run: w.Argv, Shell: shell, Distro: distro, Inside: w.distro}}}
 			w.Extra = &setup
 		} else {
 			w.Panes = []panePlan{{Job: setup}}
@@ -854,7 +935,9 @@ func (w *NewWork) PlanPanes(rules []config.ProgramRule) {
 		case p == w.Window.Agent.Pane || p.ID == w.Window.Agent.Pane.ID:
 			w.AgentAt = i
 			plan.From = cmp.Or(w.Window.Agent.Cwd, p.Path)
-			plan.Job.Run = w.Argv
+			if plan.Job.Run = w.Argv; len(w.Argv) > 0 {
+				plan.Job.Inside = w.distro
+			}
 		case program != nil:
 			rule, seen := FindRule(rules, *program)
 			if rule == nil {
@@ -868,11 +951,15 @@ func (w *NewWork) PlanPanes(rules []config.ProgramRule) {
 			plan.Job = ApplyRule(*rule, *program, seen, v, shell)
 			plan.Job.Wait = setup.Signal
 		}
-		plan.Job.Shell, plan.Job.Distro = shell, DistroIn(w.Window.In[p])
+		in := DistroIn(w.Window.In[p])
+		plan.Job.Shell, plan.Job.Distro = shell, in
 		// Setup runs where you can see it: in a shell that is there anyway.
 		if !placed && plan.Job.Command() == "" {
 			plan.Job, placed = setup, true
-			plan.Job.Shell, plan.Job.Distro = shell, DistroIn(w.Window.In[p])
+			plan.Job.Shell, plan.Job.Distro = shell, in
+			if platform.ProgramName(shell) == "wsl" {
+				plan.Job.Setup = w.values(in).expandAll(w.Project.Setup)
+			}
 		}
 		if shell != w.shell {
 			plan.Job.Lines = w.shell
@@ -896,12 +983,48 @@ func (w *NewWork) finishPlan() {
 		jobs = append(jobs, w.Extra)
 	}
 	for _, j := range jobs {
-		env := map[string]string{"TASKMUX_MAIN": w.Main.Root, "TASKMUX_ROOT": w.Root, "TASKMUX_BRANCH": w.Branch, "TASKMUX_PORT": strconv.Itoa(w.Port)}
+		// A pane that the helper of a distro runs gets the folders as the
+		// distro calls them. For a shell of a distro in another pane, WSL
+		// renames them on the way, see PaneJob.Environment.
+		v := w.values(j.Inside)
+		env := map[string]string{"TASKMUX_MAIN": v.Main, "TASKMUX_ROOT": v.Root, "TASKMUX_BRANCH": w.Branch, "TASKMUX_PORT": strconv.Itoa(w.Port)}
 		for k, s := range j.Env {
 			env[k] = s
 		}
 		j.Env = env
 	}
+}
+
+// ownShell is the shell for the panes that are not copies of others. For a
+// repo in a distro that is the distro, where its programs are.
+func (w *NewWork) ownShell() (shell, distro string) {
+	if w.Window == nil && w.Main.Distro != "" {
+		return wsl.Exe(), w.Main.Distro
+	}
+	return w.shell, ""
+}
+
+// setupLines are the commands of setup as they would run without a window to
+// copy.
+func (w *NewWork) setupLines() []string {
+	_, distro := w.ownShell()
+	return w.values(distro).expandAll(w.Project.Setup)
+}
+
+// paneArgs is the command that psmux starts in a pane.
+func (w *NewWork) paneArgs(exe string, j PaneJob, dir string) ([]string, error) {
+	if j.Inside == "" {
+		return j.Args(exe)
+	}
+	helper, err := w.helper()
+	if err != nil {
+		return nil, err
+	}
+	linux := wsl.ToLinux(j.Inside, w.mount, dir)
+	if linux == "" {
+		return nil, fmt.Errorf("%s of WSL cannot reach %s", j.Inside, dir)
+	}
+	return j.ArgsInside(helper, linux)
 }
 
 // windowName is for a window without an agent in it.
@@ -935,7 +1058,7 @@ func (w *NewWork) startSession(ctx context.Context) (*psmux.Pane, error) {
 		if plan.From != "" {
 			dir = FolderIn(plan.From, w.Main.Root, w.Root)
 		}
-		job, err := plan.Job.Args(exe)
+		job, err := w.paneArgs(exe, plan.Job, dir)
 		if err != nil {
 			return nil, err
 		}

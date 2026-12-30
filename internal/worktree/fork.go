@@ -14,6 +14,7 @@ import (
 	"taskmux/internal/agent/report"
 	"taskmux/internal/git"
 	"taskmux/internal/session"
+	"taskmux/internal/wsl"
 )
 
 // ForkArgs starts a copy of a conversation in the current folder. The
@@ -35,6 +36,8 @@ func (w *NewWork) pickFork(agent string) ([]string, error) {
 	switch {
 	case agent != "" && agent != s.Agent:
 		return nil, fmt.Errorf("--fork copies the conversation of %s (%s), so it cannot start %s", s.Label(), s.Agent, agent)
+	case s.WSL == "" && w.distro != "":
+		return nil, fmt.Errorf("the conversation of %s is kept on Windows, and the copy would start in %s of WSL, which does not have it; leave out --fork", s.Label(), w.distro)
 	case args == nil:
 		return nil, fmt.Errorf("taskmux cannot fork a conversation of %s, only of claude, codex and pi; leave out --fork", s.Agent)
 	case s.Found || strings.HasPrefix(s.ID, "pid-") || !report.CodexSessionID.MatchString(s.ID):
@@ -52,19 +55,41 @@ func (w *NewWork) pickFork(agent string) ([]string, error) {
 // three write a conversation down only once it has begun.
 func hasConversation(s *session.Session) bool {
 	var patterns []string
+	// An agent in a distro of WSL keeps its conversations in its home folder
+	// there. Where it was told to keep them elsewhere is not known here.
+	home := ""
+	if s.WSL != "" {
+		st, _ := wsl.Latest(s.WSL)
+		if st.Snap == nil || st.Snap.Home == "" || !st.Running {
+			return s.Worked || s.Prompted > 0
+		}
+		home = st.Snap.Windows(st.Snap.Home)
+	}
 	switch s.Agent {
 	// A folder with a [ in its name must not be read as a pattern.
 	case "claude":
-		patterns = []string{filepath.Join(git.GlobEscape(discover.ClaudeDir()), "projects", "*", s.ID+".jsonl")}
+		dir := discover.ClaudeDir()
+		if home != "" {
+			dir = filepath.Join(home, ".claude")
+		}
+		patterns = []string{filepath.Join(git.GlobEscape(dir), "projects", "*", s.ID+".jsonl")}
 	case "codex":
-		if dir, err := report.CodexDir(); err == nil {
+		dir, err := report.CodexDir()
+		if home != "" {
+			dir, err = filepath.Join(home, ".codex"), nil
+		}
+		if err == nil {
 			patterns = []string{filepath.Join(git.GlobEscape(dir), "sessions", "*", "*", "*", "rollout-*"+s.ID+".jsonl")}
 		}
 	case "pi":
-		if dir, err := connect.PiDir(); err == nil {
+		dir, err := connect.PiDir()
+		if home != "" {
+			dir, err = filepath.Join(home, ".pi", "agent"), nil
+		}
+		if err == nil {
 			patterns = []string{filepath.Join(git.GlobEscape(dir), "sessions", "*", "*_"+s.ID+".jsonl")}
 		}
-		if dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); dir != "" {
+		if dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); dir != "" && home == "" {
 			patterns = append(patterns, filepath.Join(git.GlobEscape(dir), "*_"+s.ID+".jsonl"))
 		}
 	}
@@ -106,7 +131,8 @@ func FileHas(path, text string) bool {
 // forkTask tells the copy that it has moved: the conversation so far is about
 // files in the main checkout.
 func (w *NewWork) forkTask(task string) string {
-	note := fmt.Sprintf("This conversation continues in a separate git worktree, %s, on branch %s. Where it mentions files in %s, use the same files in the worktree, and do not change the ones in %s.", w.Root, w.Branch, w.Main.Root, w.Main.Root)
+	v := w.values(w.distro) // the agent knows the folders as its distro calls them
+	note := fmt.Sprintf("This conversation continues in a separate git worktree, %s, on branch %s. Where it mentions files in %s, use the same files in the worktree, and do not change the ones in %s.", v.Root, w.Branch, v.Main, v.Main)
 	if w.Dirty > 0 && !w.Move {
 		note += " Changes that were not committed there are not in the worktree."
 	}

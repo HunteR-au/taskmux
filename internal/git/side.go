@@ -37,6 +37,9 @@ type Side struct {
 	Distro string // empty for the git of Windows
 }
 
+// Side is the git that a checkout belongs to.
+func (c *Checkout) Side() Side { return Side{c.Distro} }
+
 // distroNote is the file in a worktree's git folder that names the distro
 // whose git made it.
 const distroNote = "taskmux-distro"

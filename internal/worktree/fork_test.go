@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestFork(t *testing.T) {
 			s.Pane = &psmux.Pane{Session: "work"}
 			w.Window = &Window{Agent: s}
 		}
-		if err := w.PickAgent(&config.Config{Agent: "gemini"}, agent, task); err != nil {
+		if err := w.PickAgent(context.Background(), &config.Config{Agent: "gemini"}, agent, task); err != nil {
 			return w, "error: " + err.Error()
 		}
 		return w, strings.ReplaceAll(strings.Join(w.Argv, "|"), bin+`\`, "")
