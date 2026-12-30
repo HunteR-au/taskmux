@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"taskmux/internal/agent/discover"
+	"taskmux/internal/agent/names"
 	"taskmux/internal/platform"
 	"taskmux/internal/wsl"
 )
@@ -41,6 +42,18 @@ func Snapshot(ctx context.Context) wsl.Snapshot {
 		}
 		p := wsl.Proc{PID: pid, Parent: proc.Parent, Start: start, Name: proc.Name, Cwd: platform.ProcessFolder(pid), TTY: platform.Terminal(pid)}
 		p.Argv, _ = platform.CommandLine(pid)
+		// npm installs an agent as a link in a bin folder. Only what the link
+		// points to says which package the script is from, and taskmux.exe
+		// cannot follow links here.
+		if names.IsInterpreter(platform.ProgramName(proc.Name)) {
+			for i := 1; i < len(p.Argv) && i < 16; i++ {
+				if strings.HasPrefix(p.Argv[i], "/") {
+					if real, err := filepath.EvalSymlinks(p.Argv[i]); err == nil {
+						p.Argv[i] = real
+					}
+				}
+			}
+		}
 		if p.TTY != 0 {
 			p.Pane = panes.Of(pid)
 		}
