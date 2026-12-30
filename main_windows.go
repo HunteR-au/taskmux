@@ -66,6 +66,7 @@ const usage = `taskmux - see which coding agents need you
       --wsl <distro>           in a distro of WSL instead of Windows
   taskmux setup psmux          add psmux keys for pick and go --next
   taskmux doctor               check what is installed, connected and reporting
+  taskmux --version            print which version this is
 
 Options:
   --all                include hidden sessions
@@ -90,6 +91,9 @@ func main() {
 
 func run(args []string) error {
 	cmd := ""
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-version") {
+		args[0] = "version"
+	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd, args = args[0], args[1:]
 	}
@@ -136,6 +140,12 @@ func run(args []string) error {
 		return runRules(args)
 	case "help":
 		return flag.ErrHelp
+	case "version":
+		if len(args) > 0 {
+			return errors.New("version takes no arguments")
+		}
+		fmt.Println(versionText())
+		return nil
 	}
 	return fmt.Errorf("unknown command %q; try taskmux help", cmd)
 }

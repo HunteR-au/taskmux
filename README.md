@@ -16,6 +16,8 @@ It can tell what these are doing: Claude Code, OpenCode, Codex, Copilot CLI, Gem
 
 That makes one file, `taskmux.exe`, which is all there is to copy. It carries a Linux build of itself for [WSL](#wsl). `go build -o taskmux.exe .` works too, without that part: it then looks for `taskmux-linux-amd64` beside the .exe.
 
+`taskmux --version` says which build it is: the tag of a release, what `git describe` says for `build.ps1`, and `dev` with the commit for a plain `go build`.
+
 ### Release
 
 A tag that starts with `v` makes a release on GitHub, with `taskmux.exe` and its SHA-256:
