@@ -14,8 +14,8 @@ import (
 	"unicode/utf8"
 
 	"taskmux/internal/platform"
-	"taskmux/internal/psmux"
 	"taskmux/internal/session"
+	"taskmux/internal/wsl"
 )
 
 // reportInput is what an agent's hook or plugin sends to `taskmux report` on
@@ -137,14 +137,6 @@ func sessionsDir() (string, error) {
 	return filepath.Join(dir, "sessions"), err
 }
 
-func ownPane() *session.PaneRef {
-	server, name, ok := psmux.OwnClient()
-	if !ok {
-		return nil
-	}
-	return &session.PaneRef{Server: limit(server, 128), Session: limit(name, 128), ID: limit(os.Getenv("TMUX_PANE"), 16)}
-}
-
 func SaveRecord(path string, r Record) error {
 	r.Worked = r.Worked || r.State != "idle"
 	out, err := json.Marshal(r)
@@ -176,11 +168,23 @@ func ReadRecord(path string) (Record, error) {
 
 // CollectReported reads every report whose agent is still running, and
 // removes the rest: a crashed agent cannot say that it has ended.
+//
+// The agents in a distro of WSL report to a folder of their own. Whether
+// those still run is known from the last look at the distro.
 func CollectReported() []*session.Session {
 	dir, err := sessionsDir()
 	if err != nil {
 		return nil
 	}
+	sessions := currentSessions(collectDir(dir, ""))
+	for distro, data := range wsl.DataDirs() {
+		sessions = append(sessions, currentSessions(collectDir(filepath.Join(data, "sessions"), distro))...)
+	}
+	return sessions
+}
+
+// collectDir reads the reports of Windows, or of one distro.
+func collectDir(dir, distro string) []*session.Session {
 	// A hook that was ended in the middle of a write leaves its unfinished
 	// file, which nobody else removes.
 	left, _ := filepath.Glob(filepath.Join(dir, ".taskmux-*.tmp"))
@@ -201,9 +205,23 @@ func CollectReported() []*session.Session {
 		if !ok || !agentName.MatchString(r.Agent) {
 			continue
 		}
-		if started, alive := platform.ProcessStart(r.PID); !alive || started != r.Started {
-			_ = os.Remove(p)
-			continue
+		if distro == "" {
+			if started, alive := platform.ProcessStart(r.PID); !alive || started != r.Started {
+				_ = os.Remove(p)
+				continue
+			}
+		} else {
+			var written time.Time
+			if st, err := os.Stat(p); err == nil {
+				written = st.ModTime()
+			}
+			if alive, known := wsl.Alive(distro, r.PID, r.Started, written); known && !alive {
+				_ = os.Remove(p)
+				continue
+			}
+			if st, ok := wsl.Latest(distro); ok && st.Snap != nil {
+				r.Cwd = st.Snap.Windows(r.Cwd)
+			}
 		}
 		since := r.Changed
 		if r.Screen != nil {
@@ -212,7 +230,7 @@ func CollectReported() []*session.Session {
 		s := &session.Session{
 			File: p, Seen: r.Screen != nil, Agent: r.Agent, ID: platform.Clean(r.SessionID), PID: r.PID, Status: status,
 			Reason: platform.Clean(r.Reason), Name: platform.Clean(r.Name), Model: platform.Clean(r.Model), Cwd: platform.Clean(r.Cwd),
-			Reported: r.Pane, Shared: r.Shared, Prompted: r.Prompted, Opened: r.Opened, Worked: r.Worked,
+			Reported: r.Pane, Shared: r.Shared, Prompted: r.Prompted, Opened: r.Opened, Worked: r.Worked, WSL: distro,
 		}
 		if r.Shared {
 			s.Host = "shared server"
@@ -226,7 +244,7 @@ func CollectReported() []*session.Session {
 		}
 		sessions = append(sessions, s)
 	}
-	return currentSessions(sessions)
+	return sessions
 }
 
 // noteReport remembers when an agent last reported, also after it has closed.

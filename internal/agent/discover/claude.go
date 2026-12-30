@@ -48,16 +48,45 @@ func collectClaude(ctx context.Context) ([]*session.Session, error) {
 	if err != nil {
 		return nil, errNoClaude
 	}
+	a, err := AskClaude(ctx, bin)
+	if err != nil {
+		return nil, err
+	}
+	return a.Sessions()
+}
+
+// ClaudeAnswer is what Claude Code says about its sessions, in a form that can
+// be sent from a distro of WSL to taskmux.exe.
+type ClaudeAnswer struct {
+	Agents json.RawMessage       `json:"agents"`           // of `claude agents --json`
+	Files  map[string]ClaudeFile `json:"files,omitempty"`  // its session files, by session
+	Models map[string]string     `json:"models,omitempty"` // by session
+}
+
+// AskClaude runs Claude Code and reads its files.
+func AskClaude(ctx context.Context, bin string) (ClaudeAnswer, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	out, err := platform.QuietCommand(ctx, bin, "agents", "--json").Output()
 	if err != nil {
-		return nil, fmt.Errorf("claude agents --json: %s", platform.CommandError(err))
+		return ClaudeAnswer{}, fmt.Errorf("claude agents --json: %s", platform.CommandError(err))
 	}
-	sessions, err := ParseClaude(out, readClaudeFiles())
+	a := ClaudeAnswer{Agents: out, Files: readClaudeFiles(), Models: map[string]string{}}
+	sessions, err := ParseClaude(out, a.Files)
 	dir := ClaudeDir()
 	for _, s := range sessions {
-		s.Model = ClaudeModel(dir, s.ID)
+		if m := ClaudeModel(dir, s.ID); m != "" {
+			a.Models[s.ID] = m
+		}
+	}
+	return a, err
+}
+
+// Sessions are the sessions in an answer.
+func (a ClaudeAnswer) Sessions() ([]*session.Session, error) {
+	sessions, err := ParseClaude(a.Agents, a.Files)
+	for _, s := range sessions {
+		s.Model = platform.Clean(a.Models[s.ID])
 	}
 	return sessions, err
 }

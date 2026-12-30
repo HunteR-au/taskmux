@@ -3,3 +3,7 @@
 *.exe~
 *.exe.old*
 *.stackdump
+
+# The Linux builds that build.ps1 puts into taskmux.exe
+/internal/wsl/helper/
+/taskmux-linux-*

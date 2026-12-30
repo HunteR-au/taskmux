@@ -123,6 +123,8 @@ func run(args []string) error {
 		return runHide(args)
 	case "unhide":
 		return runUnhide(args)
+	case "where": // the helper in a distro of WSL asks which pane it is in
+		return json.NewEncoder(os.Stdout).Encode(report.Where())
 	case "report":
 		return report.RunReport(args, os.Stdin)
 	case "setup":

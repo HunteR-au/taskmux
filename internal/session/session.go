@@ -11,6 +11,7 @@ import (
 	"taskmux/internal/git"
 	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
+	"taskmux/internal/wsl"
 )
 
 // Status is what a session is doing. The order is the display order.
@@ -43,6 +44,7 @@ type Session struct {
 	Cwd     string
 	Since   time.Time // last status change; zero when unknown
 	Host    string    // where it runs when it is not in psmux, e.g. "desktop"
+	WSL     string    // the distro of WSL it runs in; its PID is one of that distro then
 	Pane    *psmux.Pane
 	Tree    *git.Checkout // the git checkout it works in, if any
 	Changes git.LineCount // since the branch left its base
@@ -63,6 +65,9 @@ type Session struct {
 func (s *Session) Key() string {
 	if s.Status == NoAgent {
 		return "worktree/" + s.ID
+	}
+	if s.WSL != "" {
+		return s.Agent + "/" + wsl.Host(s.WSL) + "/" + s.ID
 	}
 	return s.Agent + "/" + s.ID
 }
@@ -118,6 +123,9 @@ func (s *Session) Location() string {
 	if s.Host != "" {
 		return s.Host
 	}
+	if s.WSL != "" {
+		return platform.Clean(wsl.Host(s.WSL))
+	}
 	return "-"
 }
 
@@ -148,8 +156,4 @@ func (s *Session) statusWord() string {
 }
 
 // PaneRef is where the agent said it runs.
-type PaneRef struct {
-	Server  string `json:"server"`
-	Session string `json:"session"`
-	ID      string `json:"id"`
-}
+type PaneRef = wsl.PaneRef

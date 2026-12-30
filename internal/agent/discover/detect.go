@@ -10,6 +10,7 @@ import (
 	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
 	"taskmux/internal/session"
+	"taskmux/internal/wsl"
 )
 
 // Agents that do not tell us anything are found by the program that runs in a
@@ -83,14 +84,29 @@ func Detect(programs []Running, args func(uint32) []string) []*session.Session {
 func Uncovered(found, sessions []*session.Session, table map[uint32]platform.Process) []*session.Session {
 	var out []*session.Session
 	for _, f := range found {
-		if _, alive := table[f.PID]; !alive {
+		// In a distro of WSL, the last look at it says what runs.
+		var distro *wsl.Snapshot
+		if f.WSL != "" {
+			st, _ := wsl.Latest(f.WSL)
+			if distro = st.Snap; distro == nil || distro.Proc(f.PID) == nil {
+				continue
+			}
+		} else if _, alive := table[f.PID]; !alive {
 			continue
 		}
 		covered := false
 		for _, s := range sessions {
 			samePane := s.Pane != nil && s.Pane.Server == f.Pane.Server && s.Pane.PID == f.Pane.PID && s.Host != "background"
 			// A session's process can be one that the found one started.
-			if samePane || s.Agent == f.Agent && s.PID != 0 && platform.IsUnder(table, s.PID, f.PID) {
+			under := false
+			switch {
+			case s.Agent != f.Agent || s.PID == 0 || s.WSL != f.WSL:
+			case distro != nil:
+				under = distro.Under(s.PID, f.PID)
+			default:
+				under = platform.IsUnder(table, s.PID, f.PID)
+			}
+			if samePane || under {
 				covered = true
 			}
 		}

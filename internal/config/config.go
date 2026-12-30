@@ -81,6 +81,7 @@ type Config struct {
 	Dock       DockConfig        `json:"dock,omitzero"`
 	Colors     map[string]string `json:"colors,omitempty"` // see colors.go
 	Editor     EditorConfig      `json:"editor,omitzero"`
+	WSL        WSLConfig         `json:"wsl,omitzero"`
 
 	// For taskmux new.
 	Agent     string             `json:"agent,omitempty"`     // the one to start
@@ -89,6 +90,29 @@ type Config struct {
 	Programs  []ProgramRule      `json:"programs,omitempty"`  // for every repo
 
 	Cutoff time.Duration `json:"-"`
+}
+
+// WSLConfig says which distros of WSL get the helper that taskmux needs to
+// see the agents there. Without it, every distro that a psmux pane runs does.
+type WSLConfig struct {
+	Install *bool    `json:"install,omitempty"` // false: never put it anywhere
+	Distros []string `json:"distros,omitempty"` // only into these
+}
+
+// Allows tells whether the helper may be put into a distro.
+func (c WSLConfig) Allows(distro string) bool {
+	if c.Install != nil && !*c.Install {
+		return false
+	}
+	if len(c.Distros) == 0 {
+		return true
+	}
+	for _, d := range c.Distros {
+		if strings.EqualFold(d, distro) {
+			return true
+		}
+	}
+	return false
 }
 
 // Project is what a new worktree of one repo needs.

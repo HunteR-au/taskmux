@@ -217,7 +217,7 @@ type setupRecord struct {
 }
 
 func setupRecordPath(agent string) (string, error) {
-	d, err := platform.DataDir()
+	d, err := platform.LocalDir()
 	return filepath.Join(d, "setup", agent+".json"), err
 }
 

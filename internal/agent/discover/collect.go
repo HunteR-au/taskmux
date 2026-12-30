@@ -16,6 +16,7 @@ import (
 	"taskmux/internal/platform"
 	"taskmux/internal/psmux"
 	"taskmux/internal/session"
+	"taskmux/internal/wsl"
 )
 
 // Snapshot is everything known at one moment.
@@ -26,6 +27,13 @@ type Snapshot struct {
 	Warnings     []string
 	ClaudeFailed bool // Claude Code could not be asked, so its rows are missing
 	Incomplete   bool // something could not be read, so there may be more than this
+
+	// What the distros of WSL said, by distro. A distro that is missing here
+	// was not asked or did not answer.
+	Distros    []wsl.Distro
+	WSL        map[string]*wsl.Snapshot
+	PaneDistro map[*psmux.Pane]string // the panes that show a distro
+	Unseen     []*psmux.Pane          // of those, the ones that nothing is known about
 
 	Panes    []*psmux.Pane
 	byHost   map[uint32]*psmux.Pane // the same, by console
@@ -120,19 +128,30 @@ func Collect(ctx context.Context) Snapshot {
 			warn(err)
 		})
 	}
+	table, err := platform.Processes()
+	var wslProblems []error
+	if wslInUse(table) {
+		wg.Go(func() { wslProblems = snap.askWSL(ctx) })
+	}
 	wg.Wait()
 
-	table, err := platform.Processes()
 	warn(err)
 	snap.byHost = PanesByConsole(snap.Panes)
 	for _, s := range snap.Sessions {
 		s.Pane = FindPane(s, snap.Panes, snap.byHost, table)
 	}
-	snap.Found = Detect(candidates(table, snap.byHost), func(pid uint32) []string {
+	if snap.Distros != nil {
+		wslProblems = append(wslProblems, snap.addWSL(ctx, table)...)
+	}
+	for _, p := range wslProblems {
+		warn(p)
+	}
+	local := Detect(candidates(table, snap.byHost), func(pid uint32) []string {
 		args, _ := platform.CommandLine(pid)
 		return args
 	})
-	Explain(snap.Found)
+	Explain(local)
+	snap.Found = append(local, snap.Found...)
 	snap.SetReported(report.CollectReported())
 	if checkScreens(ctx, snap.Sessions, time.Now()) {
 		snap.SetReported(report.CollectReported())
@@ -232,6 +251,15 @@ func (s *Snapshot) AddCheckouts() {
 // first because they are right even when two servers have a session with the
 // same name.
 func FindPane(s *session.Session, panes []*psmux.Pane, byHost map[uint32]*psmux.Pane, table map[uint32]platform.Process) *psmux.Pane {
+	if s.WSL != "" {
+		// Its PID is one of the distro, which says nothing here.
+		for _, p := range panes {
+			if r := s.Reported; r != nil && r.ID != "" && r.Server == p.Server && r.Session == p.Session && r.ID == p.ID {
+				return p
+			}
+		}
+		return nil
+	}
 	if len(byHost) > 0 && s.PID != 0 {
 		if p := byHost[platform.ConsoleHost(s.PID)]; p != nil {
 			return p

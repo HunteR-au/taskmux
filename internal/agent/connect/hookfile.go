@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/tailscale/hujson"
-	"golang.org/x/sys/windows"
 	"taskmux/internal/agent/names"
 	"taskmux/internal/platform"
 )
@@ -26,28 +25,25 @@ type HookFile struct {
 }
 
 // A command is written without quotes, because agents run it with PowerShell
-// or cmd, and those need different ones.
-var plainPath = regexp.MustCompile(`^[A-Za-z]:[\\A-Za-z0-9._~+-]+$`)
+// or cmd, and those need different ones. On Linux it is a path with nothing
+// in it that a shell would read.
+var plainPath = regexp.MustCompile(`^([A-Za-z]:[\\A-Za-z0-9._~+-]+|/[A-Za-z0-9._~+/-]+)$`)
 
 // PlainExe is the path of an exe, in a form that needs no quotes.
 func PlainExe(exe string) (string, error) {
 	if !plainPath.MatchString(exe) {
-		if long, err := windows.UTF16PtrFromString(exe); err == nil {
-			buf := make([]uint16, windows.MAX_PATH)
-			if n, err := windows.GetShortPathName(long, &buf[0], uint32(len(buf))); err == nil && int(n) < len(buf) {
-				exe = windows.UTF16ToString(buf[:n])
-			}
-		}
+		exe = platform.ShortPath(exe)
 	}
 	if !plainPath.MatchString(exe) || !ourExe.MatchString(exe) {
-		return "", fmt.Errorf("a hook cannot run %s; move taskmux.exe to a folder without spaces or special characters", exe)
+		return "", fmt.Errorf("a hook cannot run %s; move taskmux to a folder without spaces or special characters", exe)
 	}
 	return exe, nil
 }
 
+// Ours is called taskmux.exe on Windows and taskmux in a distro of WSL.
 var (
-	ourExe     = regexp.MustCompile(`(?i)(^|[\\/])taskmux[^\\/]*\.exe$`)
-	ourCommand = regexp.MustCompile(`(?i)(^|[\\/])taskmux[^\\/ ]*\.exe report ([a-z]+)( [A-Za-z]+)?$`)
+	ourExe     = regexp.MustCompile(`(?i)(^|[\\/])taskmux[^\\/]*$`)
+	ourCommand = regexp.MustCompile(`(?i)(^|[\\/])taskmux[^\\/ ]* report ([a-z]+)( [A-Za-z]+)?$`)
 )
 
 func (f HookFile) ours(command string) bool {

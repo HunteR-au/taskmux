@@ -11,9 +11,20 @@ import (
 	"unicode"
 )
 
-// DataDir is in the home folder rather than %LOCALAPPDATA%, because Windows
-// gives programs started by some packaged apps a private copy of that one.
+// DataDir is where sessions report to. On Windows that is in the home folder
+// rather than %LOCALAPPDATA%, because Windows gives programs started by some
+// packaged apps a private copy of that one. In a distro of WSL it is a folder
+// of Windows, so that taskmux.exe can read it without starting anything.
 func DataDir() (string, error) {
+	if d := os.Getenv("TASKMUX_DATA"); d != "" {
+		return d, nil
+	}
+	return dataDir()
+}
+
+// LocalDir is for what belongs to this machine alone, such as the copies that
+// setup keeps of config files. In a distro of WSL that is the distro.
+func LocalDir() (string, error) {
 	if d := os.Getenv("TASKMUX_DATA"); d != "" {
 		return d, nil
 	}
